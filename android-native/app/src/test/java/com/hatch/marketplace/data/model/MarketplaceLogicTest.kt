@@ -642,4 +642,90 @@ class MarketplaceLogicTest {
         assertNull(MarketplaceLogic.findExistingReviewByUser(multiple, reviewerId = "b2", sellerId = "seller_1", productId = "p999"))
         assertEquals(2, MarketplaceLogic.findExistingReviewByUser(multiple, reviewerId = "b2", sellerId = "seller_1", productId = null)?.rating)
     }
+
+    @Test
+    fun searchMatchingCommercialAccountsMatchesActiveStoresAndCompaniesOnly() {
+        val users = listOf(
+            PublicUser(
+                uid = "store_1",
+                name = "متجر النيل للهواتف",
+                accountType = AccountType.STORE.wireValue,
+                businessLogo = "https://example.com/nile-store.png",
+                status = UserStatus.ACTIVE.wireValue
+            ),
+            PublicUser(
+                uid = "comp_1",
+                name = "شركة البحر الأحمر للطاقة",
+                accountType = AccountType.COMPANY.wireValue,
+                businessLogo = "https://example.com/redsea.png",
+                status = UserStatus.ACTIVE.wireValue
+            ),
+            PublicUser(
+                uid = "pers_1",
+                name = "متجر شخصي غير تجاري",
+                accountType = AccountType.PERSONAL.wireValue,
+                status = UserStatus.ACTIVE.wireValue
+            ),
+            PublicUser(
+                uid = "store_suspended",
+                name = "متجر النيل الموقوف",
+                accountType = AccountType.STORE.wireValue,
+                status = UserStatus.SUSPENDED.wireValue
+            )
+        )
+
+        // Blank query returns empty
+        assertTrue(MarketplaceLogic.searchMatchingCommercialAccounts(users, "").isEmpty())
+        assertTrue(MarketplaceLogic.searchMatchingCommercialAccounts(users, "   ").isEmpty())
+
+        // Matching store returns store_1 (and excludes suspended or personal)
+        val storeMatch = MarketplaceLogic.searchMatchingCommercialAccounts(users, "النيل")
+        assertEquals(listOf("store_1"), storeMatch.map { it.uid })
+
+        // Matching company returns comp_1
+        val companyMatch = MarketplaceLogic.searchMatchingCommercialAccounts(users, "البحر الأحمر")
+        assertEquals(listOf("comp_1"), companyMatch.map { it.uid })
+
+        // Non-matching query returns empty
+        assertTrue(MarketplaceLogic.searchMatchingCommercialAccounts(users, "غير موجود").isEmpty())
+
+        // Personal account must never match commercial search
+        assertTrue(MarketplaceLogic.searchMatchingCommercialAccounts(users, "غير تجاري").isEmpty())
+    }
+
+    @Test
+    fun suggestProductNamesDeduplicatesRanksByProximityAndExcludesNonActive() {
+        val products = listOf(
+            Product(id = "p1", titleAr = "حافظة آيفون جلد", titleEn = "Leather Case", status = ProductStatus.ACTIVE.wireValue),
+            Product(id = "p2", titleAr = "آيفون 15 برو ماكس", titleEn = "iPhone 15 Pro Max", status = ProductStatus.ACTIVE.wireValue),
+            Product(id = "p3", titleAr = "آيفون", titleEn = "iPhone", status = ProductStatus.ACTIVE.wireValue),
+            Product(id = "p4", titleAr = "آيفون 15 برو ماكس", titleEn = "iPhone 15 Pro Max", status = ProductStatus.ACTIVE.wireValue),
+            Product(id = "p5", titleAr = "شاحن أصلي آيفون سريع", titleEn = "Fast Charger", status = ProductStatus.ACTIVE.wireValue),
+            Product(id = "p6", titleAr = "آيفون مباع سابقاً", titleEn = "Sold iPhone", status = ProductStatus.SOLD.wireValue),
+            Product(id = "p7", titleAr = "آيفون محظور", titleEn = "Flagged iPhone", status = ProductStatus.FLAGGED.wireValue)
+        )
+
+        // Blank query produces zero suggestions
+        assertTrue(MarketplaceLogic.suggestProductNames(products, "", AppLanguage.AR).isEmpty())
+        assertTrue(MarketplaceLogic.suggestProductNames(products, "   ", AppLanguage.AR).isEmpty())
+
+        // Ranked by exact match -> prefix -> word-boundary -> substring, deduplicated, active only
+        val arSuggestions = MarketplaceLogic.suggestProductNames(products, "آيفون", AppLanguage.AR)
+        assertEquals(
+            listOf(
+                "آيفون",
+                "آيفون 15 برو ماكس",
+                "حافظة آيفون جلد",
+                "شاحن أصلي آيفون سريع"
+            ),
+            arSuggestions
+        )
+
+        // Non-matching query returns empty list
+        assertTrue(MarketplaceLogic.suggestProductNames(products, "غير موجود", AppLanguage.AR).isEmpty())
+
+        // English title fallback works even under Arabic UI when English matches
+        val enFallback = MarketplaceLogic.suggestProductNames(products, "iphone", AppLanguage.AR)
+        assertEquals(listOf("iPhone", "iPhone 15 Pro Max"), enFallback)
+    }
 }

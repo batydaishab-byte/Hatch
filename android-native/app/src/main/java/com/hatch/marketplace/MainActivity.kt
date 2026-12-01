@@ -333,6 +333,9 @@ fun HatchMarketplaceRoot(
 
                         MainTab.BROWSE -> MarketBrowseScreen(
                             products = state.filteredMarketProducts,
+                            matchingCommercialAccounts = state.matchingCommercialAccounts,
+                            searchSuggestions = state.searchSuggestions,
+                            isSearchSuggestionsVisible = state.isSearchSuggestionsVisible,
                             favoriteIds = state.favoriteIds,
                             filter = state.filter,
                             searchHistory = state.searchHistory,
@@ -350,6 +353,12 @@ fun HatchMarketplaceRoot(
                             onSearchQueryChange = { query, immediate ->
                                 viewModel.updateSearchQuery(query, immediate)
                             },
+                            onSelectSearchSuggestion = { suggestion ->
+                                viewModel.selectSearchSuggestion(suggestion)
+                            },
+                            onSubmitSearch = { query ->
+                                viewModel.submitSearchQuery(query)
+                            },
                             onSelectCity = { viewModel.selectCity(it) },
                             onCommitSearch = { viewModel.commitSearchToHistory(it) },
                             onRemoveSearchHistory = { viewModel.removeSearchHistoryItem(it) },
@@ -360,7 +369,8 @@ fun HatchMarketplaceRoot(
                             onAdImpression = { viewModel.recordAdImpression(it) },
                             onAdClick = { viewModel.recordAdClick(it.id) },
                             onOpenStoresDirectory = { viewModel.openCommercialDirectory(AccountType.STORE) },
-                            onOpenCompaniesDirectory = { viewModel.openCommercialDirectory(AccountType.COMPANY) }
+                            onOpenCompaniesDirectory = { viewModel.openCommercialDirectory(AccountType.COMPANY) },
+                            onOpenBusinessProfile = { sellerId -> viewModel.openBusinessProfile(sellerId) }
                         )
 
                         MainTab.CHAT -> ChatScreen(

@@ -997,6 +997,104 @@ object MarketplaceLogic {
         return merged.values.toList()
     }
 
+    fun searchMatchingCommercialAccounts(
+        users: List<PublicUser>,
+        query: String
+    ): List<PublicUser> {
+        val q = query.trim().lowercase(Locale.ROOT)
+        if (q.isBlank()) return emptyList()
+        return users
+            .asSequence()
+            .filter { user ->
+                user.uid.isNotBlank() &&
+                    user.status == UserStatus.ACTIVE.wireValue &&
+                    user.resolvedAccountType().isCommercial() &&
+                    user.name.isNotBlank() &&
+                    user.name.trim().lowercase(Locale.ROOT).contains(q)
+            }
+            .distinctBy { it.uid }
+            .sortedWith(
+                compareByDescending<PublicUser> {
+                    it.name.trim().lowercase(Locale.ROOT).startsWith(q)
+                }
+                    .thenByDescending { it.verifiedIdentity }
+                    .thenBy { it.name.trim().lowercase(Locale.ROOT) }
+            )
+            .toList()
+    }
+
+    fun suggestProductNames(
+        products: List<Product>,
+        query: String,
+        language: AppLanguage,
+        limit: Int = 8
+    ): List<String> {
+        val q = query.trim().lowercase(Locale.ROOT)
+        if (q.isBlank()) return emptyList()
+
+        val maxResults = limit.coerceAtLeast(1)
+        val seen = HashSet<String>()
+        data class RankedSuggestion(
+            val title: String,
+            val tier: Int,
+            val index: Int,
+            val length: Int,
+            val normalized: String
+        )
+
+        val candidates = ArrayList<RankedSuggestion>()
+        for (product in products) {
+            if (product.status != ProductStatus.ACTIVE.wireValue) continue
+            val primary = if (language == AppLanguage.AR) {
+                product.titleAr.trim().ifBlank { product.titleEn.trim() }
+            } else {
+                product.titleEn.trim().ifBlank { product.titleAr.trim() }
+            }
+            val secondary = if (language == AppLanguage.AR) {
+                product.titleEn.trim()
+            } else {
+                product.titleAr.trim()
+            }
+
+            val primaryNorm = primary.lowercase(Locale.ROOT)
+            val secondaryNorm = secondary.lowercase(Locale.ROOT)
+            val matchedTitle = when {
+                primary.isNotBlank() && primaryNorm.contains(q) -> primary
+                secondary.isNotBlank() && secondaryNorm.contains(q) -> secondary
+                else -> continue
+            }
+
+            val normalized = matchedTitle.trim().lowercase(Locale.ROOT)
+            if (!seen.add(normalized)) continue
+
+            val tier = when {
+                normalized == q -> 0
+                normalized.startsWith(q) -> 1
+                normalized.split(Regex("\\s+")).any { it.startsWith(q) } -> 2
+                else -> 3
+            }
+            candidates.add(
+                RankedSuggestion(
+                    title = matchedTitle.trim(),
+                    tier = tier,
+                    index = normalized.indexOf(q).coerceAtLeast(0),
+                    length = normalized.length,
+                    normalized = normalized
+                )
+            )
+        }
+
+        return candidates
+            .sortedWith(
+                compareBy<RankedSuggestion> { it.tier }
+                    .thenBy { it.index }
+                    .thenBy { it.length }
+                    .thenBy { it.normalized }
+            )
+            .take(maxResults)
+            .map { it.title }
+    }
+
     fun buildDeterministicReviewId(productId: String, reviewerId: String): String {
         val cleanProduct = productId.trim()
         val cleanReviewer = reviewerId.trim()

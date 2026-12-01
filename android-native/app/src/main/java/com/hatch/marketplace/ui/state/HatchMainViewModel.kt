@@ -127,6 +127,8 @@ data class HatchUiState(
     val adConfig: AdMobConfig = AdMobConfig(),
     val cloudinaryQuota: CloudinaryQuotaStatus = CloudinaryQuotaStatus(),
     val filter: MarketFilterState = MarketFilterState(),
+    val liveSearchQuery: String = "",
+    val isSearchSuggestionsVisible: Boolean = false,
     val searchHistory: List<String> = emptyList(),
     val productsLimit: Int = ProductRepository.PAGE_SIZE,
     val isLoadingMore: Boolean = false,
@@ -180,6 +182,16 @@ data class HatchUiState(
 
     val filteredMarketProducts: List<Product>
         get() = MarketplaceLogic.filterProducts(products, filter, activeOnly = true)
+
+    val matchingCommercialAccounts: List<PublicUser>
+        get() = MarketplaceLogic.searchMatchingCommercialAccounts(directoryUsers, filter.searchQuery)
+
+    val searchSuggestions: List<String>
+        get() = if (!isSearchSuggestionsVisible) {
+            emptyList()
+        } else {
+            MarketplaceLogic.suggestProductNames(products, liveSearchQuery, language)
+        }
 
     val swipeDeckProducts: List<Product>
         get() {
@@ -760,7 +772,12 @@ class HatchMainViewModel internal constructor(
         if (tab == MainTab.ADMIN && !uiState.value.isAdmin) {
             return
         }
-        _localState.update { it.copy(activeTab = tab) }
+        _localState.update {
+            it.copy(
+                activeTab = tab,
+                isSearchSuggestionsVisible = if (tab == MainTab.BROWSE) it.isSearchSuggestionsVisible else false
+            )
+        }
         if (tab == MainTab.ADMIN) {
             val requestUid = (authSessionFlow.replayCache.lastOrNull() ?: uiState.value.auth).uid ?: return
             viewModelScope.launch {
@@ -803,11 +820,16 @@ class HatchMainViewModel internal constructor(
     fun updateFilter(transform: (MarketFilterState) -> MarketFilterState) {
         _localState.update { state ->
             val nextFilter = transform(state.filter)
-            if (nextFilter.searchQuery != state.filter.searchQuery) {
+            val searchChanged = nextFilter.searchQuery != state.filter.searchQuery
+            if (searchChanged) {
                 searchDebounceJob?.cancel()
                 searchDebounceJob = null
             }
-            state.copy(filter = nextFilter)
+            state.copy(
+                filter = nextFilter,
+                liveSearchQuery = if (searchChanged) nextFilter.searchQuery else state.liveSearchQuery,
+                isSearchSuggestionsVisible = if (searchChanged) false else state.isSearchSuggestionsVisible
+            )
         }
     }
 
@@ -816,17 +838,65 @@ class HatchMainViewModel internal constructor(
         searchDebounceJob = null
         if (immediate) {
             _localState.update { state ->
-                if (state.filter.searchQuery == query) state
-                else state.copy(filter = state.filter.copy(searchQuery = query))
+                state.copy(
+                    liveSearchQuery = query,
+                    isSearchSuggestionsVisible = false,
+                    filter = if (state.filter.searchQuery == query) {
+                        state.filter
+                    } else {
+                        state.filter.copy(searchQuery = query)
+                    }
+                )
             }
             return
+        }
+        val showSuggestions = query.isNotBlank()
+        _localState.update { state ->
+            state.copy(
+                liveSearchQuery = query,
+                isSearchSuggestionsVisible = showSuggestions
+            )
         }
         searchDebounceJob = viewModelScope.launch {
             delay(SEARCH_DEBOUNCE_MS)
             _localState.update { state ->
-                if (state.filter.searchQuery == query) state
-                else state.copy(filter = state.filter.copy(searchQuery = query))
+                if (state.liveSearchQuery != query || state.filter.searchQuery == query) {
+                    state
+                } else {
+                    state.copy(filter = state.filter.copy(searchQuery = query))
+                }
             }
+        }
+    }
+
+    fun selectSearchSuggestion(suggestion: String) {
+        val clean = suggestion.trim()
+        searchDebounceJob?.cancel()
+        searchDebounceJob = null
+        _localState.update { state ->
+            state.copy(
+                liveSearchQuery = clean,
+                isSearchSuggestionsVisible = false,
+                filter = state.filter.copy(searchQuery = clean)
+            )
+        }
+        if (clean.isNotBlank()) {
+            commitSearchToHistory(clean)
+        }
+    }
+
+    fun submitSearchQuery(query: String) {
+        searchDebounceJob?.cancel()
+        searchDebounceJob = null
+        _localState.update { state ->
+            state.copy(
+                liveSearchQuery = query,
+                isSearchSuggestionsVisible = false,
+                filter = state.filter.copy(searchQuery = query)
+            )
+        }
+        if (query.isNotBlank()) {
+            commitSearchToHistory(query)
         }
     }
 

@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +46,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -70,6 +74,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -78,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.hatch.marketplace.data.model.AccountType
 import com.hatch.marketplace.data.model.AdMobConfig
 import com.hatch.marketplace.data.model.AppLanguage
@@ -86,8 +93,11 @@ import com.hatch.marketplace.data.model.HatchFormatters
 import com.hatch.marketplace.data.model.MarketFilterState
 import com.hatch.marketplace.data.model.Product
 import com.hatch.marketplace.data.model.ProductCondition
+import com.hatch.marketplace.data.model.PublicUser
 import com.hatch.marketplace.data.model.SponsoredAdItem
 import com.hatch.marketplace.data.model.SudaneseCities
+import com.hatch.marketplace.data.model.displayLogoOrAvatar
+import com.hatch.marketplace.data.model.resolvedAccountType
 import com.hatch.marketplace.ui.components.AdMobNativeCard
 import com.hatch.marketplace.ui.components.HatchCategoryIcons
 import com.hatch.marketplace.ui.components.ProductCard
@@ -112,6 +122,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 fun MarketBrowseScreen(
     products: List<Product>,
+    matchingCommercialAccounts: List<PublicUser> = emptyList(),
+    searchSuggestions: List<String> = emptyList(),
+    isSearchSuggestionsVisible: Boolean = false,
     favoriteIds: Set<String>,
     filter: MarketFilterState,
     searchHistory: List<String>,
@@ -127,6 +140,8 @@ fun MarketBrowseScreen(
     onLoadMore: () -> Unit = {},
     onUpdateFilter: ((MarketFilterState) -> MarketFilterState) -> Unit,
     onSearchQueryChange: ((String, Boolean) -> Unit)? = null,
+    onSelectSearchSuggestion: ((String) -> Unit)? = null,
+    onSubmitSearch: ((String) -> Unit)? = null,
     onSelectCity: (String) -> Unit,
     onCommitSearch: (String) -> Unit,
     onRemoveSearchHistory: (String) -> Unit,
@@ -137,13 +152,15 @@ fun MarketBrowseScreen(
     onAdImpression: (String) -> Unit,
     onAdClick: (SponsoredAdItem) -> Unit,
     onOpenStoresDirectory: () -> Unit = {},
-    onOpenCompaniesDirectory: () -> Unit = {}
+    onOpenCompaniesDirectory: () -> Unit = {},
+    onOpenBusinessProfile: (String) -> Unit = {}
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var searchFocused by remember { mutableStateOf(false) }
     var searchInputFocused by remember { mutableStateOf(false) }
     var searchInput by rememberSaveable { mutableStateOf(filter.searchQuery) }
     val gridState = rememberLazyGridState()
+    val focusManager = LocalFocusManager.current
 
     val latestHasMore by rememberUpdatedState(hasMore)
     val latestIsLoadingMore by rememberUpdatedState(isLoadingMore)
@@ -233,7 +250,7 @@ fun MarketBrowseScreen(
                     onValueChange = { q ->
                         searchInput = q
                         searchFocused = true
-                        onSearchQueryChange?.invoke(q, false)
+                        onSearchQueryChange?.invoke(q, q.isEmpty())
                     },
                     singleLine = true,
                     textStyle = TextStyle(
@@ -243,13 +260,17 @@ fun MarketBrowseScreen(
                     cursorBrush = SolidColor(HatchAmber500),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = {
-                        if (onSearchQueryChange != null) {
+                        if (onSubmitSearch != null) {
+                            onSubmitSearch(searchInput)
+                        } else if (onSearchQueryChange != null) {
                             onSearchQueryChange(searchInput, true)
+                            onCommitSearch(searchInput)
                         } else {
                             onUpdateFilter { it.copy(searchQuery = searchInput) }
+                            onCommitSearch(searchInput)
                         }
-                        onCommitSearch(searchInput)
                         searchFocused = false
+                        focusManager.clearFocus()
                     }),
                     modifier = Modifier
                         .weight(1f)
@@ -343,62 +364,87 @@ fun MarketBrowseScreen(
                 }
             }
 
-            if (searchFocused && searchHistory.isNotEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(HatchSurfaceDark)
-                        .border(1.dp, HatchBorderDark, RoundedCornerShape(12.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(strings.recentSearches, color = HatchTextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = strings.clearAll,
-                            color = HatchAmber400,
-                            fontSize = 11.sp,
-                            modifier = Modifier.clickable {
-                                onClearSearchHistory()
-                                searchFocused = false
+            if (isSearchSuggestionsVisible) {
+                if (searchSuggestions.isNotEmpty()) {
+                    ProductSearchSuggestionsList(
+                        suggestions = searchSuggestions,
+                        onSelectSuggestion = { suggestion ->
+                            searchInput = suggestion
+                            searchFocused = false
+                            focusManager.clearFocus()
+                            if (onSelectSearchSuggestion != null) {
+                                onSelectSearchSuggestion(suggestion)
+                            } else if (onSearchQueryChange != null) {
+                                onSearchQueryChange(suggestion, true)
+                                onCommitSearch(suggestion)
+                            } else {
+                                onUpdateFilter { it.copy(searchQuery = suggestion) }
+                                onCommitSearch(suggestion)
                             }
-                        )
-                    }
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        searchHistory.forEach { term ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(HatchCardElevated)
-                                    .clickable {
-                                        searchInput = term
-                                        if (onSearchQueryChange != null) {
-                                            onSearchQueryChange(term, true)
-                                        } else {
-                                            onUpdateFilter { it.copy(searchQuery = term) }
+                        },
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+            } else {
+                if (searchFocused && searchHistory.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(HatchSurfaceDark)
+                            .border(1.dp, HatchBorderDark, RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(strings.recentSearches, color = HatchTextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = strings.clearAll,
+                                color = HatchAmber400,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable {
+                                    onClearSearchHistory()
+                                    searchFocused = false
+                                }
+                            )
+                        }
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            searchHistory.forEach { term ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(HatchCardElevated)
+                                        .clickable {
+                                            searchInput = term
+                                            if (onSubmitSearch != null) {
+                                                onSubmitSearch(term)
+                                            } else if (onSearchQueryChange != null) {
+                                                onSearchQueryChange(term, true)
+                                            } else {
+                                                onUpdateFilter { it.copy(searchQuery = term) }
+                                            }
+                                            searchFocused = false
+                                            focusManager.clearFocus()
                                         }
-                                        searchFocused = false
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Icon(Icons.Rounded.History, contentDescription = null, tint = HatchTextMuted, modifier = Modifier.size(13.dp))
-                                Text(term, color = HatchTextPrimary, fontSize = 11.sp)
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = null,
-                                    tint = HatchTextMuted,
-                                    modifier = Modifier.size(13.dp).clickable { onRemoveSearchHistory(term) }
-                                )
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(Icons.Rounded.History, contentDescription = null, tint = HatchTextMuted, modifier = Modifier.size(13.dp))
+                                    Text(term, color = HatchTextPrimary, fontSize = 11.sp)
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = null,
+                                        tint = HatchTextMuted,
+                                        modifier = Modifier.size(13.dp).clickable { onRemoveSearchHistory(term) }
+                                    )
+                                }
                             }
                         }
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-            }
 
             Row(
                 modifier = Modifier
@@ -442,6 +488,21 @@ fun MarketBrowseScreen(
                     icon = Icons.Rounded.Business,
                     onClick = onOpenCompaniesDirectory
                 )
+            }
+
+            if (matchingCommercialAccounts.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(matchingCommercialAccounts, key = { "search_comm_${it.uid}" }) { account ->
+                        CommercialSearchMatchCard(
+                            account = account,
+                            onClick = { onOpenBusinessProfile(account.uid) }
+                        )
+                    }
+                }
             }
 
             if (products.isEmpty()) {
@@ -562,6 +623,7 @@ fun MarketBrowseScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -734,6 +796,97 @@ private fun CommercialDirectoryButton(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ProductSearchSuggestionsList(
+    suggestions: List<String>,
+    onSelectSuggestion: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(HatchSurfaceDark)
+            .border(1.dp, HatchBorderDark, RoundedCornerShape(14.dp))
+            .verticalScroll(rememberScrollState())
+    ) {
+        suggestions.forEachIndexed { index, title ->
+            Text(
+                text = title,
+                color = HatchTextPrimary,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectSuggestion(title) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            )
+            if (index < suggestions.lastIndex) {
+                HorizontalDivider(color = HatchBorderSubtle, thickness = 0.5.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommercialSearchMatchCard(
+    account: PublicUser,
+    onClick: () -> Unit
+) {
+    val logoUrl = account.displayLogoOrAvatar().trim()
+    val fallbackIcon = if (account.resolvedAccountType() == AccountType.COMPANY) {
+        Icons.Rounded.Business
+    } else {
+        Icons.Rounded.Storefront
+    }
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(HatchSurfaceDark)
+            .border(1.dp, HatchAmber500.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(HatchCardElevated)
+                .border(1.dp, HatchAmber500, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (logoUrl.isNotBlank()) {
+                AsyncImage(
+                    model = logoUrl,
+                    contentDescription = account.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = null,
+                    tint = HatchAmber400,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Text(
+            text = account.name,
+            color = HatchTextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 160.dp)
         )
     }
 }
