@@ -127,6 +127,24 @@ class HatchMainViewModelRatingTest {
             )
         )
         val submittedRequests = mutableListOf<ReviewSubmitRequest>()
+        val defaultSubmitReview: suspend (ReviewSubmitRequest) -> Result<Unit> = { req ->
+            submittedRequests.add(req)
+            val newReview = UserReview(
+                id = "${req.productId}_${req.reviewerId}",
+                sellerId = req.sellerId,
+                reviewerId = req.reviewerId,
+                reviewerName = req.reviewerName,
+                reviewerAvatar = req.reviewerAvatar,
+                productId = req.productId,
+                conversationId = req.conversationId,
+                productTitle = req.productTitle,
+                rating = req.rating,
+                comment = req.comment,
+                tags = req.tags
+            )
+            reviewsFlow.value = reviewsFlow.value + newReview
+            Result.success(Unit)
+        }
 
         val streams = HatchViewModelStreams(
             observeProducts = { _, _ -> productsFlow },
@@ -134,24 +152,7 @@ class HatchMainViewModelRatingTest {
             observeReviews = { reviewsFlow },
             observePublicUsers = { _, _ -> publicUsersFlow },
             observeCommercialProfiles = { commercialProfilesFlow },
-            submitReview = customSubmitReview ?: { req ->
-                submittedRequests.add(req)
-                val newReview = UserReview(
-                    id = "${req.productId}_${req.reviewerId}",
-                    sellerId = req.sellerId,
-                    reviewerId = req.reviewerId,
-                    reviewerName = req.reviewerName,
-                    reviewerAvatar = req.reviewerAvatar,
-                    productId = req.productId,
-                    conversationId = req.conversationId,
-                    productTitle = req.productTitle,
-                    rating = req.rating,
-                    comment = req.comment,
-                    tags = req.tags
-                )
-                reviewsFlow.value = reviewsFlow.value + newReview
-                Result.success(Unit)
-            }
+            submitReview = customSubmitReview ?: defaultSubmitReview
         )
 
         val store = ViewModelStore()
