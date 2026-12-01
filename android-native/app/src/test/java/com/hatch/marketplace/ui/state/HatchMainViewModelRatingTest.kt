@@ -455,8 +455,6 @@ class HatchMainViewModelRatingTest {
             harness.gateway.emitAuthState(
                 AuthUserIdentity(
                     uid = "brand_new_uid",
-                    displayName = "حساب جوجل جديد",
-                    email = "new@example.com",
                     isEmailVerified = true
                 )
             )
@@ -473,7 +471,11 @@ class HatchMainViewModelRatingTest {
                     rating = 5.0,
                     accountType = AccountType.STORE.wireValue
                 ),
-                privateUser = PrivateUser(uid = "brand_new_uid", phone = "+249912345678"),
+                privateUser = PrivateUser(
+                    uid = "brand_new_uid",
+                    email = "new@example.com",
+                    phone = "+249912345678"
+                ),
                 emitPublic = true,
                 emitPrivate = true
             )
