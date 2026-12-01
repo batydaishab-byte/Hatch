@@ -23,6 +23,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -185,7 +186,7 @@ class HatchMainViewModelRatingTest {
         )
     }
 
-    private fun signInUser(
+    private fun TestScope.signInUser(
         harness: RatingHarness,
         uid: String,
         name: String,
@@ -193,6 +194,8 @@ class HatchMainViewModelRatingTest {
     ) {
         harness.gateway.setUserClaims(uid, cachedAdmin = false, serverAdmin = false)
         harness.gateway.emitAuthState(AuthUserIdentity(uid = uid, isEmailVerified = true))
+        runCurrent()
+        advanceUntilIdle()
         harness.gateway.emitUserDocs(
             uid = uid,
             publicUser = PublicUser(uid = uid, name = name, city = "الخرطوم", rating = rawRating),
@@ -200,6 +203,8 @@ class HatchMainViewModelRatingTest {
             emitPublic = true,
             emitPrivate = true
         )
+        runCurrent()
+        advanceUntilIdle()
     }
 
     // 1. Account with 0 reviews -> rating must be empty (null), never 5.0
@@ -403,7 +408,6 @@ class HatchMainViewModelRatingTest {
             // Attempting to submit another rating for the same target is blocked
             harness.viewModel.submitReview(rating = 5, comment = "تقييم مكرر", tags = emptyList())
             runCurrent()
-            advanceUntilIdle()
 
             assertEquals(1, harness.submittedRequests.size)
             assertEquals(2.0, harness.viewModel.uiState.value.allUsers.first { it.uid == "seller_1" }.rating!!, 0.0001)
@@ -535,7 +539,6 @@ class HatchMainViewModelRatingTest {
 
             deferredResult.complete(Result.failure(IllegalStateException("Network error")))
             runCurrent()
-            advanceUntilIdle()
 
             val state = harness.viewModel.uiState.value
             assertFalse(state.isSubmitting)
