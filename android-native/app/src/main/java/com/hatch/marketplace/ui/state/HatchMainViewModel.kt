@@ -1815,42 +1815,47 @@ class HatchMainViewModel internal constructor(
             showToast(if (isArabic()) "يرجى اختيار التقييم من 1 إلى 5 نجوم" else "Please select a 1 to 5 star rating", ToastType.WARNING)
             return
         }
-        val submitFn: suspend (ReviewSubmitRequest) -> Result<Unit> = streams.submitReview ?: interactionRepo?.let { repo ->
-            { r: ReviewSubmitRequest ->
-                repo.submitReview(
-                    sellerId = r.sellerId,
-                    reviewerId = r.reviewerId,
-                    reviewerName = r.reviewerName,
-                    reviewerAvatar = r.reviewerAvatar,
-                    rating = r.rating,
-                    comment = r.comment,
-                    tags = r.tags,
-                    productId = r.productId,
-                    conversationId = r.conversationId,
-                    productTitle = r.productTitle
-                )
-            }
-        } ?: return
+        val customSubmit = streams.submitReview
+        val repo = interactionRepo
+        if (customSubmit == null && repo == null) return
+        val submitRequest = ReviewSubmitRequest(
+            sellerId = req.sellerId,
+            reviewerId = reviewer.uid,
+            reviewerName = reviewer.name,
+            reviewerAvatar = reviewer.avatar,
+            rating = rating,
+            comment = comment,
+            tags = tags,
+            productId = req.productId,
+            conversationId = req.conversationId,
+            productTitle = req.productTitle
+        )
         viewModelScope.launch {
             setSubmitting(true)
-            submitFn(
-                ReviewSubmitRequest(
-                    sellerId = req.sellerId,
-                    reviewerId = reviewer.uid,
-                    reviewerName = reviewer.name,
-                    reviewerAvatar = reviewer.avatar,
-                    rating = rating,
-                    comment = comment,
-                    tags = tags,
-                    productId = req.productId,
-                    conversationId = req.conversationId,
-                    productTitle = req.productTitle
-                )
-            ).onSuccess {
-                _localState.update { it.copy(reviewRequest = null) }
-                showToast(if (isArabic()) "شكراً لتقييمك الصادق ⭐" else "Review submitted ⭐", ToastType.SUCCESS)
-            }.onFailure { e -> showToast(e.localizedMessage ?: "Failed", ToastType.ERROR) }
-            setSubmitting(false)
+            try {
+                val result = when {
+                    customSubmit != null -> customSubmit(submitRequest)
+                    repo != null -> repo.submitReview(
+                        sellerId = submitRequest.sellerId,
+                        reviewerId = submitRequest.reviewerId,
+                        reviewerName = submitRequest.reviewerName,
+                        reviewerAvatar = submitRequest.reviewerAvatar,
+                        rating = submitRequest.rating,
+                        comment = submitRequest.comment,
+                        tags = submitRequest.tags,
+                        productId = submitRequest.productId,
+                        conversationId = submitRequest.conversationId,
+                        productTitle = submitRequest.productTitle
+                    )
+                    else -> return@launch
+                }
+                result.onSuccess {
+                    _localState.update { it.copy(reviewRequest = null) }
+                    showToast(if (isArabic()) "شكراً لتقييمك الصادق ⭐" else "Review submitted ⭐", ToastType.SUCCESS)
+                }.onFailure { e -> showToast(e.localizedMessage ?: "Failed", ToastType.ERROR) }
+            } finally {
+                setSubmitting(false)
+            }
         }
     }
 

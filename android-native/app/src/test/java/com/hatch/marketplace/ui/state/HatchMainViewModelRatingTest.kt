@@ -17,6 +17,7 @@ import com.hatch.marketplace.data.repository.AuthRepository
 import com.hatch.marketplace.data.repository.AuthUserIdentity
 import com.hatch.marketplace.data.repository.FakeAuthSessionGateway
 import com.hatch.marketplace.data.repository.NoOpAuthSessionLogger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +64,10 @@ class HatchMainViewModelRatingTest {
         val viewModel: HatchMainViewModel
     )
 
-    private fun createHarness(scope: kotlinx.coroutines.CoroutineScope): RatingHarness {
+    private fun createHarness(
+        scope: kotlinx.coroutines.CoroutineScope,
+        customSubmitReview: (suspend (ReviewSubmitRequest) -> Result<Unit>)? = null
+    ): RatingHarness {
         val gateway = FakeAuthSessionGateway()
         val authRepo = AuthRepository(
             clients = FirebaseClientsHolder(app = null, auth = null, firestore = null),
@@ -130,7 +134,7 @@ class HatchMainViewModelRatingTest {
             observeReviews = { reviewsFlow },
             observePublicUsers = { _, _ -> publicUsersFlow },
             observeCommercialProfiles = { commercialProfilesFlow },
-            submitReview = { req ->
+            submitReview = customSubmitReview ?: { req ->
                 submittedRequests.add(req)
                 val newReview = UserReview(
                     id = "${req.productId}_${req.reviewerId}",
@@ -496,6 +500,44 @@ class HatchMainViewModelRatingTest {
             assertNull(state.allUsers.first { it.uid == "brand_new_uid" }.rating)
             assertNull(state.commercialProfiles.first { it.uid == "brand_new_uid" }.rating)
             assertTrue(state.reviews.isEmpty())
+        } finally {
+            uiJob.cancel()
+            harness.viewModelStore.clear()
+        }
+    }
+
+    // 10. Suspend submitReview tracks loading state and handles failure Result cleanly
+    @Test
+    fun submitReviewTracksSubmittingStateAndSurfacesFailureToast() = runTest(mainDispatcher) {
+        val deferredResult = CompletableDeferred<Result<Unit>>()
+        val harness = createHarness(
+            scope = backgroundScope,
+            customSubmitReview = { deferredResult.await() }
+        )
+        val uiJob = launch { harness.viewModel.uiState.collect {} }
+        try {
+            signInUser(harness, uid = "buyer_1", name = "مشتري")
+            runCurrent()
+            advanceUntilIdle()
+
+            harness.viewModel.openReviewModal(
+                ReviewRequest(sellerId = "seller_1", sellerName = "متجر النيل", productId = "prod_1")
+            )
+            runCurrent()
+            assertNotNull(harness.viewModel.uiState.value.reviewRequest)
+
+            harness.viewModel.submitReview(rating = 4, comment = "خدمة جيدة", tags = emptyList())
+            runCurrent()
+            assertTrue(harness.viewModel.uiState.value.isSubmitting)
+
+            deferredResult.complete(Result.failure(IllegalStateException("Network error")))
+            runCurrent()
+            advanceUntilIdle()
+
+            val state = harness.viewModel.uiState.value
+            assertFalse(state.isSubmitting)
+            assertNotNull(state.reviewRequest)
+            assertTrue(state.toasts.any { it.type == ToastType.ERROR && it.message.contains("Network error") })
         } finally {
             uiJob.cancel()
             harness.viewModelStore.clear()
