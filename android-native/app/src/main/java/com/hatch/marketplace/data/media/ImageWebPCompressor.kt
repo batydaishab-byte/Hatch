@@ -82,6 +82,37 @@ object ImageWebPCompressor {
         }
     }
 
+    fun compressSingleImageToWebP(
+        context: Context,
+        uri: Uri,
+        maxDimensionPx: Int = MediaUploadPolicy.MAX_PRODUCT_IMAGE_DIMENSION_PX,
+        initialQuality: Int = MediaUploadPolicy.PRODUCT_IMAGE_WEBP_QUALITY,
+        maxBytes: Long = MediaUploadPolicy.MAX_PRODUCT_IMAGE_BYTES
+    ): Result<ByteArray> = runCatching {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri)?.lowercase() ?: "image/jpeg"
+        require(mime in MediaUploadPolicy.ALLOWED_IMAGE_MIME_TYPES) {
+            "Unsupported image type: $mime. Only JPG, PNG, and WebP images are allowed."
+        }
+
+        val originalBitmap = resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)
+        } ?: error("Unable to decode selected image.")
+
+        try {
+            val scaledBitmap = scaleDownKeepingAspect(originalBitmap, maxDimensionPx)
+            val bytes = compressToWebPBudget(
+                bitmap = scaledBitmap,
+                initialQuality = initialQuality,
+                maxBytes = maxBytes
+            )
+            if (scaledBitmap !== originalBitmap) scaledBitmap.recycle()
+            bytes
+        } finally {
+            originalBitmap.recycle()
+        }
+    }
+
     fun validateAdminVideo(
         context: Context,
         uri: Uri

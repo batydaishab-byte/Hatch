@@ -7,9 +7,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
-import com.hatch.marketplace.BuildConfig
-import com.hatch.marketplace.data.media.CloudinaryMediaService
 import com.hatch.marketplace.data.media.ImageWebPCompressor
+import com.hatch.marketplace.data.media.MediaStorageService
 import com.hatch.marketplace.data.media.MediaUploadPolicy
 import com.hatch.marketplace.data.model.HatchFormatters
 import com.hatch.marketplace.data.model.MarketplaceLogic
@@ -334,7 +333,7 @@ data class ProductPageResult(
 class ProductRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val clients: FirebaseClientsHolder,
-    private val cloudinaryService: CloudinaryMediaService
+    private val mediaStorage: MediaStorageService
 ) {
     companion object {
         const val PAGE_SIZE = 20
@@ -533,16 +532,19 @@ class ProductRepository @Inject constructor(
         val resolvedUrls = mutableListOf<String>()
         var thumbnailUrl: String? = null
 
-        val signerReady = BuildConfig.MEDIA_SIGNER_URL.startsWith("https://")
+        val signerReady = mediaStorage.isConfigured()
         if (localImageUris.isNotEmpty()) {
             require(signerReady) {
                 "Device image upload requires configuring MEDIA_SIGNER_URL (Cloudflare Worker), or paste direct HTTPS image links."
             }
             for (uri in localImageUris.take(MediaUploadPolicy.MAX_PRODUCT_IMAGES_PER_LISTING)) {
                 val compressed = ImageWebPCompressor.compressProductImageAndThumbnail(context, uri).getOrThrow()
-                val uploaded = cloudinaryService.uploadProductImageWithThumbnail(compressed).getOrThrow()
-                resolvedUrls.add(uploaded.fullImageUrl)
-                if (thumbnailUrl == null) thumbnailUrl = uploaded.thumbnailUrl
+                val uploaded = mediaStorage.uploadProductImageWithThumbnail(
+                    media = compressed,
+                    contextId = seller.uid
+                ).getOrThrow()
+                resolvedUrls.add(uploaded.publicUrl)
+                if (thumbnailUrl == null) thumbnailUrl = uploaded.thumbnailUrl ?: uploaded.publicUrl
             }
         }
 
@@ -807,12 +809,4 @@ class ProductRepository @Inject constructor(
         }
     }
 
-    suspend fun uploadSingleInspectionOrAvatarImage(uri: Uri): Result<String> = runCatching {
-        clients.auth?.currentUser ?: error("Authentication required")
-        require(BuildConfig.MEDIA_SIGNER_URL.startsWith("https://")) {
-            "Image upload requires signed worker URL (MEDIA_SIGNER_URL)."
-        }
-        val compressed = ImageWebPCompressor.compressProductImageAndThumbnail(context, uri).getOrThrow()
-        cloudinaryService.uploadProductImageWithThumbnail(compressed).getOrThrow().fullImageUrl
-    }
 }

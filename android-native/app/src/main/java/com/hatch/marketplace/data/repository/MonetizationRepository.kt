@@ -1,9 +1,14 @@
 package com.hatch.marketplace.data.repository
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.google.firebase.firestore.FieldValue
-import com.hatch.marketplace.data.media.CloudinaryMediaService
-import com.hatch.marketplace.data.media.CloudinaryQuotaStatus
+import com.hatch.marketplace.data.media.ImageWebPCompressor
+import com.hatch.marketplace.data.media.MediaStorageService
+import com.hatch.marketplace.data.media.MediaStorageStatus
+import com.hatch.marketplace.data.media.MediaUploadPolicy
+import com.hatch.marketplace.data.media.MediaUploadResult
 import com.hatch.marketplace.data.model.AdMobConfig
 import com.hatch.marketplace.data.model.HatchFormatters
 import com.hatch.marketplace.data.model.MarketplaceLogic
@@ -11,6 +16,7 @@ import com.hatch.marketplace.data.model.ProductStatus
 import com.hatch.marketplace.data.model.SponsoredAdItem
 import com.hatch.marketplace.data.model.UserStatus
 import com.hatch.marketplace.data.remote.FirebaseClientsHolder
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -21,8 +27,9 @@ import javax.inject.Singleton
 
 @Singleton
 class MonetizationRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val clients: FirebaseClientsHolder,
-    private val cloudinaryService: CloudinaryMediaService
+    private val mediaStorage: MediaStorageService
 ) {
     fun observeSponsoredAds(hasAdminClaim: Boolean): Flow<List<SponsoredAdItem>> = callbackFlow {
         val db = clients.firestore
@@ -376,13 +383,13 @@ class MonetizationRepository @Inject constructor(
      * 2. Deleting `users_private/{uid}` or `conversations/{id}` leaves orphaned subcollections
      *    (`swipes`, `favorites`, `messages`), and `swipes`/`favorites`/`credit_transactions`
      *    cannot be deleted by an admin under `firestore.rules`.
-     * 3. Cloudinary media cleanup requires server-side `CLOUDINARY_API_SECRET`.
+     * 3. Remote R2 media cleanup requires a server-side Cloudflare Worker / Admin SDK.
      * Fail-closed until a Cloud Function (Firebase Admin SDK) handles complete cascade deletion.
      */
     suspend fun deleteUserAsAdmin(@Suppress("UNUSED_PARAMETER") uid: String): Result<Unit> =
         Result.failure(
             UnsupportedOperationException(
-                "Full account deletion requires a Cloud Function (Firebase Admin SDK) to delete Firebase Auth, listings, conversations, subcollections, and Cloudinary assets without leaving orphaned data."
+                "Full account deletion requires a Cloud Function (Firebase Admin SDK) to delete Firebase Auth, listings, conversations, subcollections, and R2 media assets without leaving orphaned data."
             )
         )
 
@@ -406,7 +413,46 @@ class MonetizationRepository @Inject constructor(
         ).await()
     }
 
-    suspend fun fetchAdminQuotaStatus(isAdmin: Boolean): Result<CloudinaryQuotaStatus> {
-        return cloudinaryService.fetchAdminQuotaStatus(isAdmin)
+    suspend fun uploadSponsoredAdImage(
+        uri: Uri,
+        isAdmin: Boolean,
+        adId: String? = null
+    ): Result<MediaUploadResult> = runCatching {
+        MediaUploadPolicy.canUserPerformUpload(
+            action = MediaUploadPolicy.UploadAction.SPONSORED_AD_IMAGE,
+            isAdmin = isAdmin
+        ).getOrThrow()
+        val bytes = ImageWebPCompressor.compressSingleImageToWebP(
+            context = context,
+            uri = uri,
+            maxBytes = MediaUploadPolicy.MAX_AD_IMAGE_BYTES
+        ).getOrThrow()
+        mediaStorage.uploadSponsoredAdImage(
+            bytes = bytes,
+            mimeType = "image/webp",
+            isAdmin = isAdmin,
+            adId = adId
+        ).getOrThrow()
+    }
+
+    suspend fun uploadSponsoredAdVideo(
+        uri: Uri,
+        isAdmin: Boolean,
+        adId: String? = null
+    ): Result<MediaUploadResult> = runCatching {
+        MediaUploadPolicy.canUserPerformUpload(
+            action = MediaUploadPolicy.UploadAction.SPONSORED_AD_VIDEO,
+            isAdmin = isAdmin
+        ).getOrThrow()
+        val validated = ImageWebPCompressor.validateAdminVideo(context, uri).getOrThrow()
+        mediaStorage.uploadSponsoredAdVideo(
+            validatedVideo = validated,
+            isAdmin = isAdmin,
+            adId = adId
+        ).getOrThrow()
+    }
+
+    suspend fun fetchMediaStorageStatus(isAdmin: Boolean): Result<MediaStorageStatus> {
+        return mediaStorage.fetchStorageStatus(isAdmin)
     }
 }

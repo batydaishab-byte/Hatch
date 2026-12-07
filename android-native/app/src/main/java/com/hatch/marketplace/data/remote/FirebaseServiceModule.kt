@@ -31,7 +31,7 @@ class FirebaseClientsHolder(
  * Provides Firebase services pointing to the shared HATCH Cloud Firestore database.
  * - Uses ONLY 100% Free Spark Tier services (Firebase Auth + Cloud Firestore).
  * - Does NOT use Firebase Storage (which requires Blaze billing); media uploads use
- *   a free CDN provider (Cloudinary Free Tier) via signed uploads.
+ *   Cloudflare R2 exclusively via a signed Cloudflare Worker (MEDIA_SIGNER_URL).
  * - Enables 40 MB local persistent cache to stay well below Spark daily read limits.
  */
 @Module

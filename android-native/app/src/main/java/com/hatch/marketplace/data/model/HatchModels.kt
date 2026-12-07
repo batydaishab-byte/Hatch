@@ -246,6 +246,9 @@ data class PublicUser(
     val accountType: String = AccountType.PERSONAL.wireValue,
     val businessActivity: String? = null,
     val businessLogo: String? = null,
+    val mediaProvider: String? = null,
+    val avatarObjectKey: String? = null,
+    val businessLogoObjectKey: String? = null,
     val joinedDate: Timestamp? = null,
     val updatedAt: Timestamp? = null
 )
@@ -282,6 +285,9 @@ data class Product(
     val areaEn: String = "",
     val images: List<String> = emptyList(),
     val thumbnailUrl: String? = null,
+    val mediaProvider: String? = null,
+    val mediaObjectKeys: List<String> = emptyList(),
+    val thumbnailObjectKey: String? = null,
     val sellerId: String = "",
     val sellerName: String = "",
     val sellerAvatar: String = "",
@@ -349,6 +355,9 @@ data class VerificationRequest(
     val city: String = "",
     val note: String = "",
     val documentUrl: String? = null,
+    val mediaProvider: String? = null,
+    val documentObjectKey: String? = null,
+    val mediaVisibility: String = com.hatch.marketplace.data.media.MediaVisibility.PRIVATE_AUTHENTICATED.wireValue,
     val status: String = "pending",
     val reviewedBy: String? = null,
     val rejectionReason: String? = null,
@@ -438,6 +447,9 @@ data class SponsoredAdItem(
     val logoUrl: String? = null,
     val videoUrl: String? = null,
     val mediaType: String = "image",
+    val mediaProvider: String? = null,
+    val imageObjectKey: String? = null,
+    val videoObjectKey: String? = null,
     val ctaTextAr: String = "",
     val ctaTextEn: String = "",
     val targetUrl: String = "",
@@ -470,15 +482,12 @@ data class AdMobConfig(
     val updatedAt: Timestamp? = null
 )
 
-data class MediaQuotaStat(
-    val creditsUsed: Double = 0.0,
-    val creditsLimit: Double = 25.0,
-    val usagePercent: Double = 0.0,
-    val storageBytes: Long = 0L,
-    val bandwidthBytes: Long = 0L,
-    val isNearLimit: Boolean = false,
-    val videoUploadsEnabled: Boolean = false,
-    val updatedAt: Timestamp? = null
+data class MediaAssetReference(
+    val provider: String = com.hatch.marketplace.data.media.MediaStorageProvider.CLOUDFLARE_R2.wireValue,
+    val publicUrl: String = "",
+    val objectKey: String = "",
+    val thumbnailUrl: String? = null,
+    val isPrivate: Boolean = false
 )
 
 data class MarketFilterState(

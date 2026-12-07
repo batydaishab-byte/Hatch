@@ -120,40 +120,6 @@ class ChatRepository @Inject constructor(
         )
     }
 
-    suspend fun sendInspectionImageMessage(
-        conversation: Conversation,
-        senderId: String,
-        imageUrl: String,
-        tag: String,
-        caption: String
-    ): Result<Unit> = runCatching {
-        writeMessageAndTouchConversation(
-            conversation = conversation,
-            senderId = senderId,
-            text = caption.ifBlank { tag },
-            lastMessageSummary = "[صورة فحص: $tag]",
-            imageUrl = imageUrl,
-            imageTag = tag.take(80)
-        )
-    }
-
-    suspend fun sendVoiceMessage(
-        conversation: Conversation,
-        senderId: String,
-        audioUrl: String,
-        durationSeconds: Int
-    ): Result<Unit> = runCatching {
-        val safeDuration = durationSeconds.coerceIn(1, 600)
-        writeMessageAndTouchConversation(
-            conversation = conversation,
-            senderId = senderId,
-            text = "رسالة صوتية (${safeDuration}ث)",
-            lastMessageSummary = "🎤 رسالة صوتية (${safeDuration}ث)",
-            audioUrl = audioUrl,
-            audioDuration = safeDuration
-        )
-    }
-
     suspend fun sendOffer(
         conversation: Conversation,
         senderId: String,
@@ -369,11 +335,7 @@ class ChatRepository @Inject constructor(
         conversation: Conversation,
         senderId: String,
         text: String,
-        lastMessageSummary: String,
-        imageUrl: String? = null,
-        imageTag: String? = null,
-        audioUrl: String? = null,
-        audioDuration: Int? = null
+        lastMessageSummary: String
     ) {
         val db = clients.firestore ?: error("Firestore unavailable")
         val authUid = clients.auth?.currentUser?.uid ?: error("Authentication required")
@@ -390,10 +352,6 @@ class ChatRepository @Inject constructor(
             "isOfferUpdate" to false,
             "createdAt" to FieldValue.serverTimestamp()
         )
-        if (!imageUrl.isNullOrBlank()) payload["imageUrl"] = imageUrl.take(1000)
-        if (!imageTag.isNullOrBlank()) payload["imageTag"] = imageTag.take(80)
-        if (!audioUrl.isNullOrBlank()) payload["audioUrl"] = audioUrl.take(1000)
-        if (audioDuration != null) payload["audioDuration"] = audioDuration.coerceIn(0, 600)
 
         db.runTransaction { tx ->
             val convSnap = tx.get(convRef)

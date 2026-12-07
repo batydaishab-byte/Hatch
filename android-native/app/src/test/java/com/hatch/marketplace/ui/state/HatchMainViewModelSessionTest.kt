@@ -3,7 +3,7 @@ package com.hatch.marketplace.ui.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
-import com.hatch.marketplace.data.media.CloudinaryQuotaStatus
+import com.hatch.marketplace.data.media.MediaStorageStatus
 import com.hatch.marketplace.data.model.AccountType
 import com.hatch.marketplace.data.model.Conversation
 import com.hatch.marketplace.data.model.GuestPromptReason
@@ -69,8 +69,8 @@ class HatchMainViewModelSessionTest {
 
     private fun createHarness(
         scope: kotlinx.coroutines.CoroutineScope,
-        fetchAdminQuotaStatus: suspend (Boolean) -> Result<CloudinaryQuotaStatus> = { isAdmin ->
-            Result.success(CloudinaryQuotaStatus(creditsUsed = if (isAdmin) 5.5 else 0.0, videoUploadsEnabled = isAdmin))
+        fetchMediaStorageStatus: suspend (Boolean) -> Result<MediaStorageStatus> = { isAdmin ->
+            Result.success(MediaStorageStatus(workerConfigured = isAdmin, videoUploadsEnabled = isAdmin))
         }
     ): TestHarness {
         val gateway = FakeAuthSessionGateway()
@@ -106,7 +106,7 @@ class HatchMainViewModelSessionTest {
                 notifsByUser.map { if (uid == null) emptyList() else it[uid].orEmpty() }
             },
             isOnlineFlow = isOnline,
-            fetchAdminQuotaStatus = fetchAdminQuotaStatus
+            fetchMediaStorageStatus = fetchMediaStorageStatus
         )
 
         val store = ViewModelStore()
@@ -252,7 +252,7 @@ class HatchMainViewModelSessionTest {
             assertTrue(harness.viewModel.uiState.value.passedProductIds.contains("prod_1"))
             assertEquals("conv_u1", harness.viewModel.uiState.value.activeConversationId)
             assertEquals(setOf("prod_1"), harness.viewModel.uiState.value.favoriteIds)
-            assertEquals(5.5, harness.viewModel.uiState.value.cloudinaryQuota.creditsUsed, 0.001)
+            assertTrue(harness.viewModel.uiState.value.mediaStorageStatus.workerConfigured)
 
             // Direct switch to User 2 (non-admin) -> ALL User 1 data must be gone
             harness.gateway.setUserClaims("u2", cachedAdmin = false, serverAdmin = false)
@@ -278,7 +278,7 @@ class HatchMainViewModelSessionTest {
             assertNull(u2StateImmediate.adminAuditConversation)
             assertTrue(u2StateImmediate.favoriteIds.isEmpty())
             assertEquals(listOf("conv_u2"), u2StateImmediate.conversations.map { it.id })
-            assertEquals(0.0, u2StateImmediate.cloudinaryQuota.creditsUsed, 0.001)
+            assertFalse(u2StateImmediate.mediaStorageStatus.workerConfigured)
             assertFalse(u2StateImmediate.showAuthSheet)
             assertTrue(u2StateImmediate.toasts.isEmpty())
             // Public marketplace catalog stays intact across account switch
@@ -314,11 +314,11 @@ class HatchMainViewModelSessionTest {
     }
 
     @Test
-    fun lateAdminQuotaCallbackIgnoredAfterAccountSwitch() = runTest(mainDispatcher) {
-        val deferredQuota = CompletableDeferred<Result<CloudinaryQuotaStatus>>()
+    fun lateAdminStorageStatusCallbackIgnoredAfterAccountSwitch() = runTest(mainDispatcher) {
+        val deferredStatus = CompletableDeferred<Result<MediaStorageStatus>>()
         val harness = createHarness(
             scope = backgroundScope,
-            fetchAdminQuotaStatus = { deferredQuota.await() }
+            fetchMediaStorageStatus = { deferredStatus.await() }
         )
         val uiJob = launch { harness.viewModel.uiState.collect {} }
         try {
@@ -333,23 +333,23 @@ class HatchMainViewModelSessionTest {
             )
             advanceUntilIdle()
 
-            // Launch admin quota fetch for u1 while suspended
+            // Launch admin storage status fetch for u1 while suspended
             harness.viewModel.selectTab(MainTab.ADMIN)
             runCurrent()
 
-            // Switch account to u2 before u1's Cloudinary quota network request finishes
+            // Switch account to u2 before u1's R2 storage status callback finishes
             harness.gateway.setUserClaims("u2", cachedAdmin = false, serverAdmin = false)
             harness.gateway.emitAuthState(AuthUserIdentity(uid = "u2", isEmailVerified = true))
             advanceUntilIdle()
 
             // Late u1 admin response arrives after u2 is already active -> must be dropped
-            deferredQuota.complete(Result.success(CloudinaryQuotaStatus(creditsUsed = 42.0, videoUploadsEnabled = true)))
+            deferredStatus.complete(Result.success(MediaStorageStatus(workerConfigured = true, videoUploadsEnabled = true)))
             advanceUntilIdle()
 
             val u2State = harness.viewModel.uiState.value
             assertEquals("u2", u2State.auth.uid)
-            assertEquals(0.0, u2State.cloudinaryQuota.creditsUsed, 0.001)
-            assertFalse(u2State.cloudinaryQuota.videoUploadsEnabled)
+            assertFalse(u2State.mediaStorageStatus.workerConfigured)
+            assertFalse(u2State.mediaStorageStatus.videoUploadsEnabled)
 
             uiJob.cancel()
             advanceTimeBy(6_000L)

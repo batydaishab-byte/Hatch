@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.AuthCredential
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.hatch.marketplace.data.local.HatchPreferences
-import com.hatch.marketplace.data.media.CloudinaryQuotaStatus
+import com.hatch.marketplace.data.media.MediaStorageStatus
 import com.hatch.marketplace.data.model.AccountType
 import com.hatch.marketplace.data.model.AdMobConfig
 import com.hatch.marketplace.data.model.AdRevenueStats
@@ -125,7 +125,7 @@ data class HatchUiState(
     val creditTransactions: List<CreditTransaction> = emptyList(),
     val sponsoredAds: List<SponsoredAdItem> = emptyList(),
     val adConfig: AdMobConfig = AdMobConfig(),
-    val cloudinaryQuota: CloudinaryQuotaStatus = CloudinaryQuotaStatus(),
+    val mediaStorageStatus: MediaStorageStatus = MediaStorageStatus(),
     val filter: MarketFilterState = MarketFilterState(),
     val liveSearchQuery: String = "",
     val isSearchSuggestionsVisible: Boolean = false,
@@ -252,8 +252,8 @@ internal data class HatchViewModelStreams(
     val selectedCityFlow: Flow<String> = flowOf("all"),
     val searchHistoryFlow: Flow<List<String>> = flowOf(emptyList()),
     val isOnlineFlow: Flow<Boolean> = flowOf(true),
-    val fetchAdminQuotaStatus: suspend (Boolean) -> Result<CloudinaryQuotaStatus> = {
-        Result.success(CloudinaryQuotaStatus())
+    val fetchMediaStorageStatus: suspend (Boolean) -> Result<MediaStorageStatus> = {
+        Result.success(MediaStorageStatus())
     },
     val publishListing: (suspend (ListingPublishRequest) -> Result<String>)? = null,
     val submitReview: (suspend (ReviewSubmitRequest) -> Result<Unit>)? = null
@@ -306,7 +306,7 @@ class HatchMainViewModel internal constructor(
             selectedCityFlow = prefs.selectedCityFlow,
             searchHistoryFlow = prefs.searchHistoryFlow,
             isOnlineFlow = networkMonitor.isOnlineFlow,
-            fetchAdminQuotaStatus = monetizationRepo::fetchAdminQuotaStatus,
+            fetchMediaStorageStatus = monetizationRepo::fetchMediaStorageStatus,
             submitReview = { req ->
                 interactionRepo.submitReview(
                     sellerId = req.sellerId,
@@ -784,7 +784,7 @@ class HatchMainViewModel internal constructor(
                 val hasClaim = authRepo.refreshIdTokenClaims(forceRefresh = true).getOrDefault(uiState.value.auth.hasAdminClaim)
                 val latestUid = (authSessionFlow.replayCache.lastOrNull() ?: uiState.value.auth).uid
                 if (hasClaim && latestUid == requestUid) {
-                    refreshCloudinaryQuota()
+                    refreshMediaStorageStatus()
                 }
             }
         }
@@ -797,7 +797,7 @@ class HatchMainViewModel internal constructor(
     fun selectAdminSubTab(subTab: AdminSubTab) {
         _localState.update { it.copy(adminSubTab = subTab) }
         if (subTab == AdminSubTab.MONETIZATION) {
-            refreshCloudinaryQuota()
+            refreshMediaStorageStatus()
         }
     }
 
@@ -933,7 +933,7 @@ class HatchMainViewModel internal constructor(
             }
             val latestAuth = authSessionFlow.replayCache.lastOrNull() ?: uiState.value.auth
             if (latestAuth.uid == startUid && latestAuth.isAdmin) {
-                refreshCloudinaryQuota()
+                refreshMediaStorageStatus()
             }
             delay(500)
             _localState.update { it.copy(isRefreshing = false) }
@@ -1061,16 +1061,12 @@ class HatchMainViewModel internal constructor(
             setSubmitting(true)
             clearAuthError()
             val resolvedAvatar = if (avatarUri != null) {
-                val repo = productRepo ?: run {
-                    setSubmitting(false)
-                    return@launch
-                }
-                repo.uploadSingleInspectionOrAvatarImage(avatarUri).getOrElse { e ->
+                authRepo.uploadProfileMedia(avatarUri, accountType).getOrElse { e ->
                     val msg = e.localizedMessage ?: if (isArabic()) "فشل رفع الصورة" else "Avatar upload failed"
                     reportAuthError(msg)
                     setSubmitting(false)
                     return@launch
-                }
+                }.publicUrl
             } else {
                 avatar
             }
@@ -1130,15 +1126,11 @@ class HatchMainViewModel internal constructor(
         viewModelScope.launch {
             setSubmitting(true)
             val resolvedAvatar = if (avatarUri != null) {
-                val repo = productRepo ?: run {
-                    setSubmitting(false)
-                    return@launch
-                }
-                repo.uploadSingleInspectionOrAvatarImage(avatarUri).getOrElse { e ->
+                authRepo.uploadProfileMedia(avatarUri, accountType).getOrElse { e ->
                     showToast(e.localizedMessage ?: "Avatar upload failed", ToastType.ERROR)
                     setSubmitting(false)
                     return@launch
-                }
+                }.publicUrl
             } else {
                 avatar
             }
@@ -1198,7 +1190,7 @@ class HatchMainViewModel internal constructor(
                 passedProductIds = emptySet(),
                 activeConversationId = null,
                 readBroadcastIds = emptySet(),
-                cloudinaryQuota = CloudinaryQuotaStatus(),
+                mediaStorageStatus = MediaStorageStatus(),
                 productsLimit = ProductRepository.PAGE_SIZE,
                 isLoadingMore = false,
                 hasMoreProducts = true,
@@ -1677,37 +1669,6 @@ class HatchMainViewModel internal constructor(
         viewModelScope.launch {
             chatRepo?.sendTextMessage(conv, uid, text)
                 ?.onFailure { e -> showToast(e.localizedMessage ?: "Send failed", ToastType.ERROR) }
-        }
-    }
-
-    fun sendInspectionPhoto(uri: Uri?, directUrl: String?, tag: String, caption: String) {
-        if (!requireActiveUserOrPrompt(GuestPromptReason.CONTACT_OR_BUY)) return
-        val conv = currentActiveConversation() ?: return
-        val uid = uiState.value.auth.uid ?: return
-        viewModelScope.launch {
-            setSubmitting(true)
-            val resolvedUrl = when {
-                !directUrl.isNullOrBlank() -> Result.success(directUrl)
-                uri != null -> productRepo?.uploadSingleInspectionOrAvatarImage(uri)
-                    ?: Result.failure(IllegalStateException("Product repository unavailable"))
-                else -> Result.failure(IllegalArgumentException("No image selected"))
-            }
-            resolvedUrl.onSuccess { url ->
-                chatRepo?.sendInspectionImageMessage(conv, uid, url, tag, caption)
-            }.onFailure { e ->
-                showToast(e.localizedMessage ?: "Photo upload failed", ToastType.ERROR)
-            }
-            setSubmitting(false)
-        }
-    }
-
-    fun sendVoiceNote(audioUrl: String, durationSeconds: Int) {
-        if (!requireActiveUserOrPrompt(GuestPromptReason.CONTACT_OR_BUY)) return
-        val conv = currentActiveConversation() ?: return
-        val uid = uiState.value.auth.uid ?: return
-        viewModelScope.launch {
-            chatRepo?.sendVoiceMessage(conv, uid, audioUrl, durationSeconds)
-                ?.onFailure { e -> showToast(e.localizedMessage ?: "Voice note failed", ToastType.ERROR) }
         }
     }
 
@@ -2205,16 +2166,16 @@ class HatchMainViewModel internal constructor(
         }
     }
 
-    fun refreshCloudinaryQuota() {
+    fun refreshMediaStorageStatus() {
         val currentAuth = authSessionFlow.replayCache.lastOrNull() ?: uiState.value.auth
         val requestUid = currentAuth.uid ?: return
         if (!currentAuth.isAdmin) return
         viewModelScope.launch {
-            streams.fetchAdminQuotaStatus(true)
+            streams.fetchMediaStorageStatus(true)
                 .onSuccess { status ->
                     val latestAuth = authSessionFlow.replayCache.lastOrNull() ?: uiState.value.auth
                     if (latestAuth.uid == requestUid && latestAuth.isAdmin) {
-                        _localState.update { it.copy(cloudinaryQuota = status) }
+                        _localState.update { it.copy(mediaStorageStatus = status) }
                     }
                 }
                 .onFailure { e ->

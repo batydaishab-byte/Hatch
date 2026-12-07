@@ -1,5 +1,7 @@
 package com.hatch.marketplace.data.repository
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.FirebaseAuth
@@ -8,6 +10,9 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Source
+import com.hatch.marketplace.data.media.ImageWebPCompressor
+import com.hatch.marketplace.data.media.MediaStorageService
+import com.hatch.marketplace.data.media.MediaUploadResult
 import com.hatch.marketplace.data.model.AccountType
 import com.hatch.marketplace.data.model.HatchFormatters
 import com.hatch.marketplace.data.model.MarketplaceLogic
@@ -18,6 +23,7 @@ import com.hatch.marketplace.data.model.UserStatus
 import com.hatch.marketplace.data.model.VerificationRequest
 import com.hatch.marketplace.data.model.resolvedAccountType
 import com.hatch.marketplace.data.remote.FirebaseClientsHolder
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -238,16 +244,40 @@ class AuthRepository internal constructor(
     private val gateway: AuthSessionGateway,
     private val sessionScope: CoroutineScope,
     private val logger: AuthSessionLogger = AndroidAuthSessionLogger,
-    stopTimeoutMillis: Long = 5_000L
+    stopTimeoutMillis: Long = 5_000L,
+    private val mediaStorage: MediaStorageService? = null,
+    private val appContext: Context? = null
 ) {
     @Inject
-    constructor(clients: FirebaseClientsHolder) : this(
+    constructor(
+        clients: FirebaseClientsHolder,
+        mediaStorage: MediaStorageService,
+        @ApplicationContext context: Context
+    ) : this(
         clients = clients,
         gateway = FirebaseAuthSessionGateway(clients),
         sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         logger = AndroidAuthSessionLogger,
-        stopTimeoutMillis = 5_000L
+        stopTimeoutMillis = 5_000L,
+        mediaStorage = mediaStorage,
+        appContext = context
     )
+
+    suspend fun uploadProfileMedia(uri: Uri, accountType: String): Result<MediaUploadResult> = runCatching {
+        val uid = gateway.currentUser()?.uid ?: clients.auth?.currentUser?.uid
+            ?: error("Authentication required")
+        val storage = mediaStorage ?: error("Media storage service unavailable.")
+        val ctx = appContext ?: error("Application context unavailable.")
+        require(storage.isConfigured()) {
+            "Image upload requires Cloudflare R2 Worker URL (MEDIA_SIGNER_URL)."
+        }
+        val bytes = ImageWebPCompressor.compressSingleImageToWebP(ctx, uri).getOrThrow()
+        if (AccountType.fromWire(accountType).isCommercial()) {
+            storage.uploadBusinessLogo(bytes = bytes, mimeType = "image/webp", ownerId = uid).getOrThrow()
+        } else {
+            storage.uploadUserAvatar(bytes = bytes, mimeType = "image/webp", ownerId = uid).getOrThrow()
+        }
+    }
 
     private data class ClaimSyncEvent(
         val uid: String,

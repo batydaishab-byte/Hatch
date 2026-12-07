@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -68,8 +69,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.hatch.marketplace.data.media.CloudinaryQuotaStatus
+import com.hatch.marketplace.data.media.MediaStorageStatus
 import com.hatch.marketplace.data.media.MediaUploadPolicy
+import com.hatch.marketplace.data.media.R2ConnectionState
 import com.hatch.marketplace.data.model.AdFormat
 import com.hatch.marketplace.data.model.AdMobConfig
 import com.hatch.marketplace.data.model.AdRevenueStats
@@ -121,7 +123,7 @@ fun AdminScreen(
     sponsoredAds: List<SponsoredAdItem>,
     adConfig: AdMobConfig,
     adStats: AdRevenueStats,
-    cloudinaryQuota: CloudinaryQuotaStatus,
+    mediaStorageStatus: MediaStorageStatus,
     isSubmitting: Boolean,
     language: AppLanguage,
     strings: HatchStrings,
@@ -146,7 +148,7 @@ fun AdminScreen(
     onResetAdStats: () -> Unit,
     onTestInterstitial: () -> Unit,
     onTestRewarded: () -> Unit,
-    onRefreshQuota: () -> Unit
+    onRefreshStorageStatus: () -> Unit
 ) {
     val isAr = language == AppLanguage.AR
     val activeProducts = remember(products) { products.filter { it.status == ProductStatus.ACTIVE.wireValue } }
@@ -444,10 +446,10 @@ fun AdminScreen(
                     adConfig = adConfig,
                     adStats = adStats,
                     creditTransactions = creditTransactions,
-                    cloudinaryQuota = cloudinaryQuota,
+                    mediaStorageStatus = mediaStorageStatus,
                     language = language,
                     strings = strings,
-                    onRefreshQuota = onRefreshQuota,
+                    onRefreshStorageStatus = onRefreshStorageStatus,
                     onOpenAddAd = { showCreateAdDialog = true },
                     onToggleAdActive = onToggleAdActive,
                     onUpdateAdDuration = onUpdateAdDuration,
@@ -763,10 +765,10 @@ private fun MonetizationAdminTab(
     adConfig: AdMobConfig,
     adStats: AdRevenueStats,
     creditTransactions: List<CreditTransaction>,
-    cloudinaryQuota: CloudinaryQuotaStatus,
+    mediaStorageStatus: MediaStorageStatus,
     language: AppLanguage,
     strings: HatchStrings,
-    onRefreshQuota: () -> Unit,
+    onRefreshStorageStatus: () -> Unit,
     onOpenAddAd: () -> Unit,
     onToggleAdActive: (String, Boolean) -> Unit,
     onUpdateAdDuration: (String, Int) -> Unit,
@@ -777,7 +779,6 @@ private fun MonetizationAdminTab(
     onResetStats: () -> Unit
 ) {
     val isAr = language == AppLanguage.AR
-    val nearQuotaLimit = cloudinaryQuota.isNearLimit || cloudinaryQuota.usagePercent >= MediaUploadPolicy.QUOTA_WARNING_THRESHOLD_PERCENT
 
     var appId by remember(adConfig) { mutableStateOf(adConfig.admobAppId) }
     var bannerUnit by remember(adConfig) { mutableStateOf(adConfig.bannerUnitId) }
@@ -790,67 +791,85 @@ private fun MonetizationAdminTab(
     var isTestMode by remember(adConfig) { mutableStateOf(adConfig.isTestMode) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Cloudinary Quota Warning Banner (Admin Only)
+        // Cloudflare R2 Media Storage Status Banner (Admin Only)
+        val r2State = mediaStorageStatus.connectionState
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(if (nearQuotaLimit) HatchRose500.copy(alpha = 0.14f) else HatchSurfaceDark)
-                .border(1.dp, if (nearQuotaLimit) HatchRose500 else HatchBorderDark, RoundedCornerShape(14.dp))
+                .background(HatchSurfaceDark)
+                .border(1.dp, HatchBorderDark, RoundedCornerShape(14.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(
-                        imageVector = if (nearQuotaLimit) Icons.Rounded.WarningAmber else Icons.Rounded.CloudDone,
+                        imageVector = when (r2State) {
+                            R2ConnectionState.CONNECTED -> Icons.Rounded.CloudDone
+                            R2ConnectionState.CONFIGURED_NOT_VERIFIED -> Icons.Rounded.CloudQueue
+                            R2ConnectionState.NOT_CONFIGURED -> Icons.Rounded.WarningAmber
+                        },
                         contentDescription = null,
-                        tint = if (nearQuotaLimit) HatchRose500 else HatchEmerald400,
+                        tint = if (r2State == R2ConnectionState.CONNECTED) HatchEmerald400 else HatchAmber400,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = if (isAr) "استهلاك Cloudinary المجاني" else "Cloudinary Free Tier Quota",
-                        color = if (nearQuotaLimit) HatchRose500 else HatchTextPrimary,
+                        text = if (isAr) "تخزين الوسائط: Cloudflare R2" else "Media Storage: Cloudflare R2",
+                        color = HatchTextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
                     )
                 }
-                IconButton(onClick = onRefreshQuota, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Quota", tint = HatchAmber400, modifier = Modifier.size(16.dp))
+                IconButton(onClick = onRefreshStorageStatus, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Storage Status", tint = HatchAmber400, modifier = Modifier.size(16.dp))
                 }
             }
-            LinearProgressIndicator(
-                progress = { (cloudinaryQuota.usagePercent.toFloat() / 100f).coerceIn(0f, 1f) },
-                color = if (nearQuotaLimit) HatchRose500 else HatchEmerald500,
-                trackColor = HatchBorderDark,
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50))
-            )
             Text(
-                text = String.format(
-                    Locale.US,
-                    "%.2f / %.1f credits (%.1f%%)",
-                    cloudinaryQuota.creditsUsed,
-                    cloudinaryQuota.creditsLimit,
-                    cloudinaryQuota.usagePercent
-                ),
+                text = when (r2State) {
+                    R2ConnectionState.CONNECTED -> if (isAr) {
+                        "متصل فعلياً بـ Cloudflare Worker (مزود: ${mediaStorageStatus.provider})"
+                    } else {
+                        "Connected to verified Cloudflare Worker (${mediaStorageStatus.provider})"
+                    }
+                    R2ConnectionState.CONFIGURED_NOT_VERIFIED -> if (isAr) {
+                        "رابط Cloudflare Worker مهيأ عبر HTTPS، لكن لم يتم التحقق من الاتصال الحي بعد (مزود: ${mediaStorageStatus.provider})"
+                    } else {
+                        "HTTPS Worker URL configured, live health check not verified yet (${mediaStorageStatus.provider})"
+                    }
+                    R2ConnectionState.NOT_CONFIGURED -> if (isAr) {
+                        "غير مُعدّ: في انتظار إعداد عنوان Cloudflare Worker (MEDIA_SIGNER_URL) — بدون أي مفاتيح داخل التطبيق"
+                    } else {
+                        "Not configured: waiting for Cloudflare Worker URL (MEDIA_SIGNER_URL) — zero secrets in app"
+                    }
+                },
                 color = HatchTextSecondary,
                 fontSize = 11.sp
             )
-            if (nearQuotaLimit) {
-                Text(
-                    text = if (isAr) "تنبيه: اقترب استهلاك Cloudinary من الحد المجاني (80%+). قلل رفع الصور كبيرة الحجم." else "Warning: Cloudinary free quota reached 80%+.",
-                    color = HatchRose500,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.Lock, contentDescription = null, tint = if (cloudinaryQuota.videoUploadsEnabled) HatchEmerald400 else HatchAmber400, modifier = Modifier.size(14.dp))
+                Icon(
+                    Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = if (r2State == R2ConnectionState.CONNECTED && mediaStorageStatus.videoUploadsEnabled) HatchEmerald400 else HatchAmber400,
+                    modifier = Modifier.size(14.dp)
+                )
                 Text(
-                    text = if (cloudinaryQuota.videoUploadsEnabled) {
-                        if (isAr) "رفع الفيديو للمشرفين مفعّل عبر خادم التوقيع" else "Admin video upload enabled via signer"
-                    } else {
-                        if (isAr) "رفع الفيديو مقفل أمنياً (لا يوجد خادم توقيع مجاني بعد — بدون أسرار في التطبيق)" else "Video upload locked (fail-closed until free signer URL configured)"
+                    text = when {
+                        r2State == R2ConnectionState.CONNECTED && mediaStorageStatus.videoUploadsEnabled -> if (isAr) {
+                            "رفع الفيديو للمشرفين مفعّل ومتحقق عبر Cloudflare Worker"
+                        } else {
+                            "Admin video upload enabled and verified via Cloudflare Worker"
+                        }
+                        r2State == R2ConnectionState.CONFIGURED_NOT_VERIFIED && mediaStorageStatus.videoUploadsEnabled -> if (isAr) {
+                            "رفع الفيديو للمشرفين مهيأ بالرابط فقط (بانتظار فحص اتصال Worker الفعلي)"
+                        } else {
+                            "Admin video upload configured by URL only (live Worker health check pending)"
+                        }
+                        else -> if (isAr) {
+                            "رفع الفيديو مقفل أمنياً حتى إعداد Cloudflare Worker (MEDIA_SIGNER_URL)"
+                        } else {
+                            "Video upload locked (fail-closed until Cloudflare Worker configured)"
+                        }
                     },
                     color = HatchTextMuted,
                     fontSize = 11.sp

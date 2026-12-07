@@ -1,15 +1,9 @@
 package com.hatch.marketplace.ui.screens
 
-import android.Manifest
 import android.content.ContentValues
 import android.content.Context
-import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,19 +37,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,11 +57,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,10 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
-import com.hatch.marketplace.BuildConfig
 import com.hatch.marketplace.data.model.AppLanguage
 import com.hatch.marketplace.data.model.ChatMessage
 import com.hatch.marketplace.data.model.Conversation
@@ -110,11 +95,9 @@ import com.hatch.marketplace.data.model.ProductStatus
 import com.hatch.marketplace.data.model.UserReview
 import com.hatch.marketplace.ui.components.AudioMessagePlayer
 import com.hatch.marketplace.ui.components.BadgePill
-import com.hatch.marketplace.ui.components.VoiceRecorderHelper
 import com.hatch.marketplace.ui.i18n.HatchStrings
 import com.hatch.marketplace.ui.state.ReviewRequest
 import com.hatch.marketplace.ui.modals.HatchField
-import com.hatch.marketplace.ui.modals.SelectablePill
 import com.hatch.marketplace.ui.modals.hatchInputColors
 import com.hatch.marketplace.ui.theme.HatchAmber400
 import com.hatch.marketplace.ui.theme.HatchAmber500
@@ -129,10 +112,8 @@ import com.hatch.marketplace.ui.theme.HatchTextMuted
 import com.hatch.marketplace.ui.theme.HatchTextPrimary
 import com.hatch.marketplace.ui.theme.HatchTextSecondary
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.net.URL
 
 @Composable
@@ -150,8 +131,6 @@ fun ChatScreen(
     onOpenProduct: (Product) -> Unit = {},
     onOpenReview: (ReviewRequest) -> Unit = {},
     onSendMessage: (String) -> Unit,
-    onSendInspectionPhoto: (Uri?, String?, String, String) -> Unit,
-    onSendVoiceNote: (String, Int) -> Unit,
     onRespondOffer: (OfferStatus, Double?) -> Unit,
     onRequestMarkSold: (Product) -> Unit,
     onShowToast: (String) -> Unit
@@ -233,8 +212,6 @@ fun ChatScreen(
     }
 
     // Active Chat Thread
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val isSeller = activeConv.sellerId == currentUserId
     val partnerName = if (isSeller) activeConv.buyerName else activeConv.sellerName
@@ -243,43 +220,13 @@ fun ChatScreen(
     var inputText by remember { mutableStateOf("") }
     var showCounterDialog by remember { mutableStateOf(false) }
     var counterAmountText by remember { mutableStateOf("") }
-    var showInspectionSheet by remember { mutableStateOf(false) }
     var lightboxImageUrl by remember { mutableStateOf<String?>(null) }
-
-    // Voice Recording state
-    val recorder = remember { VoiceRecorderHelper(context) }
-    var isRecording by remember { mutableStateOf(false) }
-    var recordSeconds by remember { mutableIntStateOf(0) }
-
-    DisposableEffect(Unit) {
-        onDispose { recorder.cancelRecording() }
-    }
-
-    LaunchedEffect(isRecording) {
-        if (isRecording) {
-            recordSeconds = 0
-            while (isRecording) {
-                delay(1000L)
-                recordSeconds++
-            }
-        }
-    }
 
     val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     LaunchedEffect(messages.size, imeOpen) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
-        }
-    }
-
-    val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            recorder.startRecording()
-                .onSuccess { isRecording = true }
-                .onFailure { onShowToast(it.localizedMessage ?: "Mic error") }
-        } else {
-            onShowToast(if (language == AppLanguage.AR) "يرجى منح إذن الميكروفون للتسجيل الصوتي" else "Microphone permission required")
         }
     }
 
@@ -564,101 +511,42 @@ fun ChatScreen(
             }
         }
 
-        // Voice Recording Banner OR Composer Bar
-        if (isRecording) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(HatchRose500.copy(alpha = 0.16f))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "${strings.voiceRecordingLabel} (${recordSeconds}s)",
-                    color = HatchRose500,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        recorder.cancelRecording()
-                        isRecording = false
-                    }) { Text("إلغاء", color = HatchTextMuted, fontSize = 11.sp) }
-                    Button(
-                        onClick = {
-                            val (file, sec) = recorder.stopRecording()
-                            isRecording = false
-                            if (file != null && BuildConfig.MEDIA_SIGNER_URL.startsWith("https://")) {
-                                onSendVoiceNote(Uri.fromFile(file).toString(), sec)
-                            } else {
-                                file?.delete()
-                                onShowToast(
-                                    if (language == AppLanguage.AR)
-                                        "تم تسجيل ${sec}ث — يتطلب رفع الصوت سحابياً تفعيل MEDIA_SIGNER_URL المجاني"
-                                    else
-                                        "Recorded ${sec}s — Cloud audio upload requires MEDIA_SIGNER_URL"
-                                )
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = HatchRose500, contentColor = Color.White)
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (language == AppLanguage.AR) "إرسال الصوت" else "Send Voice", fontSize = 11.sp)
+        // Text Message Composer Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(HatchSurfaceDark)
+                .border(0.5.dp, HatchBorderDark)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = { inputText = it },
+                placeholder = { Text(strings.chatInputPlaceholder, color = HatchTextMuted, fontSize = 12.sp) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = {
+                    if (inputText.isNotBlank()) {
+                        onSendMessage(inputText)
+                        inputText = ""
                     }
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(HatchSurfaceDark)
-                    .border(0.5.dp, HatchBorderDark)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(onClick = { showInspectionSheet = true }) {
-                    Icon(Icons.Rounded.CameraAlt, contentDescription = strings.sendInspectionPhoto, tint = HatchEmerald400)
-                }
-                IconButton(onClick = {
-                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    if (granted) {
-                        recorder.startRecording().onSuccess { isRecording = true }
-                    } else {
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }),
+                colors = hatchInputColors(),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = {
+                    if (inputText.isNotBlank()) {
+                        onSendMessage(inputText)
+                        inputText = ""
                     }
-                }) {
-                    Icon(Icons.Rounded.Mic, contentDescription = strings.voiceHoldOrTapHint, tint = HatchAmber400)
-                }
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    placeholder = { Text(strings.chatInputPlaceholder, color = HatchTextMuted, fontSize = 12.sp) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        if (inputText.isNotBlank()) {
-                            onSendMessage(inputText)
-                            inputText = ""
-                        }
-                    }),
-                    colors = hatchInputColors(),
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        if (inputText.isNotBlank()) {
-                            onSendMessage(inputText)
-                            inputText = ""
-                        }
-                    },
-                    modifier = Modifier.size(42.dp).clip(CircleShape).background(HatchAmber500)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = HatchBgDark, modifier = Modifier.size(18.dp))
-                }
+                },
+                modifier = Modifier.size(42.dp).clip(CircleShape).background(HatchAmber500)
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = HatchBgDark, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -694,21 +582,7 @@ fun ChatScreen(
         )
     }
 
-    // Inspection Photo Picker Dialog (Camera + Gallery + 5 Inspection Tags)
-    if (showInspectionSheet) {
-        InspectionPhotoPickerDialog(
-            language = language,
-            strings = strings,
-            onDismiss = { showInspectionSheet = false },
-            onSubmitPhoto = { uri, url, tag, caption ->
-                showInspectionSheet = false
-                onSendInspectionPhoto(uri, url, tag, caption)
-            },
-            onShowToast = onShowToast
-        )
-    }
-
-    // Fullscreen Pinch-to-Zoom & Double-Tap Lightbox + Save to Gallery
+    // Fullscreen Pinch-to-Zoom & Double-Tap Lightbox + Save to Gallery (for previously stored images)
     lightboxImageUrl?.let { imgUrl ->
         FullscreenImageLightbox(
             imageUrl = imgUrl,
@@ -717,101 +591,6 @@ fun ChatScreen(
             onSavedToast = { msg -> onShowToast(msg) }
         )
     }
-}
-
-@Composable
-private fun InspectionPhotoPickerDialog(
-    language: AppLanguage,
-    strings: HatchStrings,
-    onDismiss: () -> Unit,
-    onSubmitPhoto: (Uri?, String?, String, String) -> Unit,
-    onShowToast: (String) -> Unit
-) {
-    val context = LocalContext.current
-    var selectedTag by remember { mutableStateOf(strings.inspectionTags.first().ar) }
-    var caption by remember { mutableStateOf("") }
-    var directUrl by remember { mutableStateOf("") }
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCamUri by remember { mutableStateOf<Uri?>(null) }
-
-    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) selectedUri = uri
-    }
-
-    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok) selectedUri = pendingCamUri
-    }
-
-    val camPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            val dir = File(context.cacheDir, "camera").apply { mkdirs() }
-            val file = File(dir, "insp_${System.currentTimeMillis()}.jpg")
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            pendingCamUri = uri
-            cameraLauncher.launch(uri)
-        } else {
-            onShowToast(if (language == AppLanguage.AR) "يرجى منح إذن الكاميرا" else "Camera permission required")
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = HatchSurfaceDark,
-        title = { Text(strings.sendInspectionPhoto, color = HatchEmerald400, fontWeight = FontWeight.Black, fontSize = 16.sp) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(if (language == AppLanguage.AR) "اختر تصنيف الفحص:" else "Select Inspection Tag:", color = HatchTextSecondary, fontSize = 11.sp)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    strings.inspectionTags.forEach { tag ->
-                        val label = if (language == AppLanguage.AR) tag.ar else tag.en
-                        SelectablePill(label, selectedTag == label) { selectedTag = label }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { galleryLauncher.launch("image/*") }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = HatchAmber400, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.galleryPick, color = HatchAmber400, fontSize = 11.sp)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                val dir = File(context.cacheDir, "camera").apply { mkdirs() }
-                                val file = File(dir, "insp_${System.currentTimeMillis()}.jpg")
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                                pendingCamUri = uri
-                                cameraLauncher.launch(uri)
-                            } else {
-                                camPermissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = HatchEmerald400, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.cameraCapture, color = HatchEmerald400, fontSize = 11.sp)
-                    }
-                }
-                if (selectedUri != null) {
-                    AsyncImage(model = selectedUri, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(10.dp)))
-                }
-                HatchField(directUrl, { directUrl = it }, if (language == AppLanguage.AR) "أو رابط صورة HTTPS مباشر" else "Or direct HTTPS image URL")
-                HatchField(caption, { caption = it }, if (language == AppLanguage.AR) "ملاحظة فحص (اختياري)" else "Inspection Note")
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSubmitPhoto(selectedUri, directUrl.takeIf { it.startsWith("https://") }, selectedTag, caption) },
-                enabled = selectedUri != null || directUrl.startsWith("https://"),
-                colors = ButtonDefaults.buttonColors(containerColor = HatchEmerald500, contentColor = Color.White)
-            ) { Text(if (language == AppLanguage.AR) "إرسال الصورة" else "Send Photo", fontWeight = FontWeight.Black) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء", color = HatchTextMuted) } }
-    )
 }
 
 @Composable

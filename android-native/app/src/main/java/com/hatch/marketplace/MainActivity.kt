@@ -387,10 +387,6 @@ fun HatchMarketplaceRoot(
                             onOpenProduct = { viewModel.openProductDetail(it) },
                             onOpenReview = { viewModel.openReviewModal(it) },
                             onSendMessage = { viewModel.sendChatMessage(it) },
-                            onSendInspectionPhoto = { uri, url, tag, caption ->
-                                viewModel.sendInspectionPhoto(uri, url, tag, caption)
-                            },
-                            onSendVoiceNote = { url, dur -> viewModel.sendVoiceNote(url, dur) },
                             onRespondOffer = { status, counter -> viewModel.respondToOffer(status, counter) },
                             onRequestMarkSold = { viewModel.requestMarkSold(it) },
                             onShowToast = { viewModel.showToast(it, ToastType.INFO) }
@@ -459,7 +455,7 @@ fun HatchMarketplaceRoot(
                                     sponsoredAds = state.sponsoredAds,
                                     adConfig = state.adConfig,
                                     adStats = state.adStats,
-                                    cloudinaryQuota = state.cloudinaryQuota,
+                                    mediaStorageStatus = state.mediaStorageStatus,
                                     isSubmitting = state.isSubmitting,
                                     language = state.language,
                                     strings = strings,
@@ -486,7 +482,7 @@ fun HatchMarketplaceRoot(
                                     onResetAdStats = { viewModel.resetAdStats() },
                                     onTestInterstitial = { viewModel.testShowInterstitial() },
                                     onTestRewarded = { viewModel.launchRewardedAdForCredit() },
-                                    onRefreshQuota = { viewModel.refreshCloudinaryQuota() }
+                                    onRefreshStorageStatus = { viewModel.refreshMediaStorageStatus() }
                                 )
                             }
                         }
