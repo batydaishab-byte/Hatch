@@ -21,6 +21,12 @@ class R2MediaServiceTest {
     }
 
     private class FakeR2HttpClient(
+        private val onGet: (url: String) -> R2HttpResponse = { _ ->
+            R2HttpResponse(
+                code = 200,
+                body = """{"status":"ok","provider":"cloudflare_r2","projectId":"rare-lambda-l7cdj"}"""
+            )
+        },
         private val onPost: (url: String, bearer: String, jsonBody: String) -> R2HttpResponse = { _, _, _ ->
             R2HttpResponse(
                 code = 200,
@@ -42,8 +48,14 @@ class R2MediaServiceTest {
         data class PostCall(val url: String, val bearer: String, val jsonBody: String)
         data class PutCall(val url: String, val bytes: ByteArray, val contentType: String, val headers: Map<String, String>)
 
+        val getCalls = mutableListOf<String>()
         val postCalls = mutableListOf<PostCall>()
         val putCalls = mutableListOf<PutCall>()
+
+        override suspend fun getJson(url: String): R2HttpResponse {
+            getCalls.add(url)
+            return onGet(url)
+        }
 
         override suspend fun postJson(url: String, bearerToken: String, jsonBody: String): R2HttpResponse {
             postCalls.add(PostCall(url, bearerToken, jsonBody))
@@ -75,18 +87,76 @@ class R2MediaServiceTest {
 
     @Test
     fun r2IsTheSoleStorageProviderImplementation() = runTest {
+        val http = FakeR2HttpClient()
         val service: MediaStorageService = R2MediaService(
             tokenProvider = FakeTokenProvider(),
-            httpClient = FakeR2HttpClient(),
+            httpClient = http,
             workerBaseUrl = "https://worker.hatch.example"
         )
         assertEquals(MediaStorageProvider.CLOUDFLARE_R2, service.provider)
         assertTrue(service.isConfigured())
 
         val status = service.fetchStorageStatus(isAdmin = true).getOrThrow()
-        assertEquals(R2ConnectionState.CONFIGURED_NOT_VERIFIED, status.connectionState)
+        assertEquals(R2ConnectionState.CONNECTED, status.connectionState)
+        assertEquals(listOf("https://worker.hatch.example/health"), http.getCalls)
         assertTrue(status.workerConfigured)
         assertTrue(status.videoUploadsEnabled)
+    }
+
+    @Test
+    fun fetchStorageStatusVerifiesHealthEndpointAndPreservesAdminVideoGate() = runTest {
+        val http = FakeR2HttpClient(
+            onGet = {
+                R2HttpResponse(
+                    code = 200,
+                    body = """{"status":"ok","provider":"cloudflare_r2","projectId":"rare-lambda-l7cdj"}"""
+                )
+            }
+        )
+        val service = R2MediaService(
+            tokenProvider = FakeTokenProvider(),
+            httpClient = http,
+            workerBaseUrl = "https://worker.hatch.example/"
+        )
+
+        val nonAdminStatus = service.fetchStorageStatus(isAdmin = false).getOrThrow()
+        assertEquals(R2ConnectionState.CONNECTED, nonAdminStatus.connectionState)
+        assertTrue(nonAdminStatus.workerConfigured)
+        assertFalse(nonAdminStatus.videoUploadsEnabled)
+
+        val adminStatus = service.fetchStorageStatus(isAdmin = true).getOrThrow()
+        assertEquals(R2ConnectionState.CONNECTED, adminStatus.connectionState)
+        assertTrue(adminStatus.workerConfigured)
+        assertTrue(adminStatus.videoUploadsEnabled)
+        assertEquals(
+            listOf("https://worker.hatch.example/health", "https://worker.hatch.example/health"),
+            http.getCalls
+        )
+    }
+
+    @Test
+    fun fetchStorageStatusReturnsConfiguredNotVerifiedWhenHealthFailsOrIsInvalid() = runTest {
+        val failingClients = listOf(
+            FakeR2HttpClient(onGet = { throw IOException("Network unreachable") }),
+            FakeR2HttpClient(onGet = { R2HttpResponse(code = 503, body = """{"status":"ok","provider":"cloudflare_r2"}""") }),
+            FakeR2HttpClient(onGet = { R2HttpResponse(code = 201, body = """{"status":"ok","provider":"cloudflare_r2"}""") }),
+            FakeR2HttpClient(onGet = { R2HttpResponse(code = 200, body = "not-json") }),
+            FakeR2HttpClient(onGet = { R2HttpResponse(code = 200, body = """{"status":"degraded","provider":"cloudflare_r2"}""") }),
+            FakeR2HttpClient(onGet = { R2HttpResponse(code = 200, body = """{"status":"ok","provider":"cloudinary"}""") })
+        )
+
+        failingClients.forEach { http ->
+            val service = R2MediaService(
+                tokenProvider = FakeTokenProvider(),
+                httpClient = http,
+                workerBaseUrl = "https://worker.hatch.example"
+            )
+            val status = service.fetchStorageStatus(isAdmin = true).getOrThrow()
+            assertEquals(R2ConnectionState.CONFIGURED_NOT_VERIFIED, status.connectionState)
+            assertTrue(status.workerConfigured)
+            assertTrue(status.videoUploadsEnabled)
+            assertEquals(listOf("https://worker.hatch.example/health"), http.getCalls)
+        }
     }
 
     @Test
@@ -100,6 +170,7 @@ class R2MediaServiceTest {
         assertEquals(R2ConnectionState.NOT_CONFIGURED, emptyStatus.connectionState)
         assertFalse(emptyStatus.workerConfigured)
         assertFalse(emptyStatus.videoUploadsEnabled)
+        assertTrue(http.getCalls.isEmpty())
 
         val emptyResult = emptyUrlService.uploadMedia(sampleImageRequest())
         assertTrue(emptyResult.isFailure)
@@ -113,6 +184,7 @@ class R2MediaServiceTest {
             R2ConnectionState.NOT_CONFIGURED,
             httpUrlService.fetchStorageStatus(isAdmin = false).getOrThrow().connectionState
         )
+        assertTrue(http.getCalls.isEmpty())
         val httpResult = httpUrlService.uploadMedia(sampleImageRequest())
         assertTrue(httpResult.isFailure)
         assertTrue(http.postCalls.isEmpty())

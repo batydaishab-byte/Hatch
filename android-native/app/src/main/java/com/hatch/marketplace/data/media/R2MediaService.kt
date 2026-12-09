@@ -37,6 +37,12 @@ data class R2PresignTicket(
     val requiredHeaders: Map<String, String> = emptyMap()
 )
 
+@Serializable
+private data class R2HealthPayload(
+    val status: String = "",
+    val provider: String = ""
+)
+
 data class R2HttpResponse(
     val code: Int,
     val body: String = ""
@@ -47,6 +53,8 @@ interface FirebaseIdTokenProvider {
 }
 
 interface R2HttpClient {
+    suspend fun getJson(url: String): R2HttpResponse
+
     suspend fun postJson(
         url: String,
         bearerToken: String,
@@ -72,6 +80,23 @@ internal class FirebaseClientsIdTokenProvider(
 }
 
 internal class HttpUrlConnectionR2HttpClient : R2HttpClient {
+    override suspend fun getJson(url: String): R2HttpResponse = withContext(Dispatchers.IO) {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/json")
+            connectTimeout = 6_000
+            readTimeout = 6_000
+        }
+        try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.readText().orEmpty()
+            R2HttpResponse(code = code, body = body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     override suspend fun postJson(
         url: String,
         bearerToken: String,
@@ -307,13 +332,31 @@ class R2MediaService internal constructor(
 
     override suspend fun fetchStorageStatus(isAdmin: Boolean): Result<MediaStorageStatus> = runCatching {
         val configured = isConfigured()
+        val connectionState = if (!configured) {
+            R2ConnectionState.NOT_CONFIGURED
+        } else {
+            val signerBase = workerBaseUrl.trim().trimEnd('/')
+            val isHealthy = runCatching {
+                val response = httpClient.getJson("$signerBase$HEALTH_PATH")
+                if (response.code == 200) {
+                    val health = json.decodeFromString<R2HealthPayload>(response.body)
+                    health.status.trim() == "ok" &&
+                        health.provider.trim() == MediaStorageProvider.CLOUDFLARE_R2.wireValue
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+
+            if (isHealthy) {
+                R2ConnectionState.CONNECTED
+            } else {
+                R2ConnectionState.CONFIGURED_NOT_VERIFIED
+            }
+        }
+
         MediaStorageStatus(
             provider = MediaStorageProvider.CLOUDFLARE_R2.wireValue,
-            connectionState = if (configured) {
-                R2ConnectionState.CONFIGURED_NOT_VERIFIED
-            } else {
-                R2ConnectionState.NOT_CONFIGURED
-            },
+            connectionState = connectionState,
             workerConfigured = configured,
             videoUploadsEnabled = MediaUploadPolicy.isVideoUploadSecurelyEnabled(
                 isAdmin = isAdmin,
@@ -474,5 +517,6 @@ class R2MediaService internal constructor(
 
     companion object {
         const val PRESIGN_UPLOAD_PATH = "/media/presign-upload"
+        const val HEALTH_PATH = "/health"
     }
 }

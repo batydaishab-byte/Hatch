@@ -79,7 +79,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
-import com.hatch.marketplace.BuildConfig
 import com.hatch.marketplace.data.media.MediaUploadPolicy
 import com.hatch.marketplace.data.model.AccountType
 import com.hatch.marketplace.data.model.AppLanguage
@@ -202,7 +201,7 @@ fun SellModal(
         }
     }
 
-    val signerReady = BuildConfig.MEDIA_SIGNER_URL.startsWith("https://")
+    val signerReady = MediaUploadPolicy.isWorkerConfigured()
     val displayedError = publishErrorMessage?.takeIf { it.isNotBlank() }
         ?: validationError?.takeIf { it.isNotBlank() }
 

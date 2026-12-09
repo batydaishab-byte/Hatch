@@ -98,6 +98,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.hatch.marketplace.BuildConfig
+import com.hatch.marketplace.data.media.MediaUploadPolicy
 import com.hatch.marketplace.data.model.AccountType
 import com.hatch.marketplace.data.model.AppLanguage
 import com.hatch.marketplace.data.model.GuestPromptReason
@@ -184,7 +185,7 @@ fun CreateAccountAuthSheet(
         selectedAccountType = null
     }
 
-    val signerReady = BuildConfig.MEDIA_SIGNER_URL.startsWith("https://")
+    val signerReady = MediaUploadPolicy.isWorkerConfigured()
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -949,7 +950,7 @@ fun EditProfileDialog(
     var selectedAvatarUri by remember(user.uid) { mutableStateOf<Uri?>(null) }
     var pendingCamUri by remember { mutableStateOf<Uri?>(null) }
 
-    val signerReady = BuildConfig.MEDIA_SIGNER_URL.startsWith("https://")
+    val signerReady = MediaUploadPolicy.isWorkerConfigured()
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) selectedAvatarUri = uri
