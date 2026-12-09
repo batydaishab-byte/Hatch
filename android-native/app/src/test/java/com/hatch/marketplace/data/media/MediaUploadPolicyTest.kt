@@ -12,7 +12,8 @@ class MediaUploadPolicyTest {
     fun r2IsConfiguredAsTheSoleStorageProvider() {
         assertEquals("cloudflare_r2", MediaUploadPolicy.ACTIVE_STORAGE_PROVIDER)
         assertEquals("cloudflare_r2", BuildConfig.MEDIA_STORAGE_PROVIDER)
-        assertEquals("", BuildConfig.MEDIA_SIGNER_URL)
+        assertEquals("https://hatch-media-worker.batydaishab.workers.dev", BuildConfig.MEDIA_SIGNER_URL)
+        assertTrue(MediaUploadPolicy.isWorkerConfigured())
     }
 
     @Test
@@ -88,21 +89,30 @@ class MediaUploadPolicyTest {
     fun videoUploadRemainsFailClosedWithoutHttpsWorker() {
         assertFalse(MediaUploadPolicy.isWorkerConfigured(""))
         assertFalse(MediaUploadPolicy.isWorkerConfigured("http://insecure-worker.example.com"))
-        assertTrue(MediaUploadPolicy.isWorkerConfigured("https://hatch-media.example.workers.dev"))
+        assertTrue(MediaUploadPolicy.isWorkerConfigured("https://hatch-media-worker.batydaishab.workers.dev"))
 
         assertFalse(MediaUploadPolicy.isVideoUploadSecurelyEnabled(isAdmin = false))
-        assertFalse(MediaUploadPolicy.isVideoUploadSecurelyEnabled(isAdmin = true))
+        assertFalse(MediaUploadPolicy.isVideoUploadSecurelyEnabled(isAdmin = false, workerUrl = ""))
+        assertFalse(MediaUploadPolicy.isVideoUploadSecurelyEnabled(isAdmin = true, workerUrl = ""))
         assertTrue(
             MediaUploadPolicy.canUserPerformUpload(
                 action = MediaUploadPolicy.UploadAction.SPONSORED_AD_VIDEO,
-                isAdmin = true
+                isAdmin = true,
+                workerUrl = ""
             ).isFailure
         )
         assertTrue(
             MediaUploadPolicy.isVideoUploadSecurelyEnabled(
                 isAdmin = true,
-                workerUrl = "https://hatch-media.example.workers.dev"
+                workerUrl = "https://hatch-media-worker.batydaishab.workers.dev"
             )
+        )
+        assertTrue(MediaUploadPolicy.isVideoUploadSecurelyEnabled(isAdmin = true))
+        assertTrue(
+            MediaUploadPolicy.canUserPerformUpload(
+                action = MediaUploadPolicy.UploadAction.SPONSORED_AD_VIDEO,
+                isAdmin = true
+            ).isSuccess
         )
     }
 }

@@ -30,8 +30,8 @@ android {
 
         // Non-secret public Firestore named database identifier (shared with HATCH Web)
         buildConfigField("String", "FIRESTORE_DATABASE_ID", "\"ai-studio-remixhatchmarket-a05d5a4c-6ba7-495e-ac7d-e97d50d8f4e5\"")
-        // Non-secret Cloudflare R2 Worker endpoint (NO R2 keys/secrets ever placed here; empty disables device/video uploads safely until B2)
-        buildConfigField("String", "MEDIA_SIGNER_URL", "\"\"")
+        // Non-secret Cloudflare R2 Worker endpoint (NO R2 keys/secrets ever placed here)
+        buildConfigField("String", "MEDIA_SIGNER_URL", "\"https://hatch-media-worker.batydaishab.workers.dev\"")
         buildConfigField("String", "MEDIA_STORAGE_PROVIDER", "\"cloudflare_r2\"")
     }
 
